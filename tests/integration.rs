@@ -1,0 +1,444 @@
+use std::fs;
+use std::path::PathBuf;
+
+use chrono::{DateTime, TimeZone, Utc};
+use f1gen::jolpica::{self, Api, ConstructorStanding, DriverStanding, Race, ResultRow};
+use f1gen::render::Renderer;
+use f1gen::telegram::{self, Notifier};
+use f1gen::{db, site, sync, util};
+use serde_json::Value;
+
+fn fixture(name: &str) -> Value {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap()
+}
+
+/// Serves fixtures; only round 22 of 2026 has classifications.
+struct FakeApi {
+    calls: Vec<String>,
+}
+
+impl Api for FakeApi {
+    fn schedule(&mut self, year: i32) -> Vec<Race> {
+        self.calls.push(format!("schedule {year}"));
+        if year == 2026 {
+            jolpica::parse_schedule(&fixture("schedule_2026.json"))
+        } else {
+            vec![]
+        }
+    }
+    fn race_results(&mut self, year: i32, round: i64) -> Vec<ResultRow> {
+        self.calls.push(format!("results {year}/{round}"));
+        if (year, round) == (2026, 22) {
+            jolpica::parse_results(&fixture("results_2026_22.json"), "Results")
+        } else {
+            vec![]
+        }
+    }
+    fn sprint_results(&mut self, year: i32, round: i64) -> Vec<ResultRow> {
+        self.calls.push(format!("sprint {year}/{round}"));
+        jolpica::parse_results(&fixture("sprint_2026_22.json"), "SprintResults")
+    }
+    fn qualifying_results(&mut self, year: i32, round: i64) -> Vec<ResultRow> {
+        self.calls.push(format!("qualifying {year}/{round}"));
+        if (year, round) == (2026, 22) {
+            jolpica::parse_results(&fixture("qualifying_2026_22.json"), "QualifyingResults")
+        } else {
+            vec![]
+        }
+    }
+    fn driver_standings(&mut self, _year: i32) -> Vec<DriverStanding> {
+        jolpica::parse_driver_standings(&fixture("driver_standings_2026.json"))
+    }
+    fn constructor_standings(&mut self, _year: i32) -> Vec<ConstructorStanding> {
+        jolpica::parse_constructor_standings(&fixture("constructor_standings_2026.json"))
+    }
+}
+
+#[derive(Default)]
+struct FakeNotifier {
+    sent: Vec<String>,
+}
+
+impl Notifier for FakeNotifier {
+    fn send(&mut self, text: &str) -> bool {
+        self.sent.push(text.to_string());
+        true
+    }
+}
+
+/// Wednesday between the Qatar (round 22) and Abu Dhabi (round 23) weekends.
+fn now() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap()
+}
+
+fn synced_db() -> (rusqlite::Connection, sync::SyncOutcome) {
+    let mut conn = db::open_in_memory().unwrap();
+    let mut api = FakeApi { calls: vec![] };
+    let out = sync::run(&mut conn, &mut api, None, now()).unwrap();
+    (conn, out)
+}
+
+fn renderer() -> Renderer {
+    let manifest = r#"{"main.js":{"file":"main-abc.js","css":["main-def.css"],"isEntry":true}}"#;
+    Renderer::new(f1gen::render::asset_tags_from_manifest(manifest).unwrap()).unwrap()
+}
+
+fn tmpdir(tag: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("f1gen-test-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(&p).unwrap();
+    p
+}
+
+// ---- Jolpica parsing ------------------------------------------------------
+
+#[test]
+fn parses_schedule() {
+    let races = jolpica::parse_schedule(&fixture("schedule_2026.json"));
+    assert_eq!(races.len(), 23);
+    let last = races.last().unwrap();
+    assert_eq!(last.round, "23");
+    assert_eq!(last.race_name.as_deref(), Some("Abu Dhabi Grand Prix"));
+    assert!(last.first_practice.is_some() && last.qualifying.is_some());
+    let sprint_rounds: Vec<_> = races
+        .iter()
+        .filter(|r| r.sprint.is_some())
+        .map(|r| r.round.as_str())
+        .collect();
+    assert_eq!(sprint_rounds, ["2", "4", "5", "9", "12", "17"]);
+}
+
+#[test]
+fn parses_results_and_maps_status() {
+    let rows = jolpica::parse_results(&fixture("results_2026_22.json"), "Results");
+    assert_eq!(rows.len(), 22);
+    let winner = sync::map_result_row(&rows[0], "antonelli");
+    assert_eq!(winner.position, Some(1));
+    assert_eq!(winner.points, Some(25.0));
+    assert!(winner.duration.unwrap() > 3000.0);
+    assert_eq!((winner.dnf, winner.dns, winner.dsq), (0, 0, 0));
+    let retired = sync::map_result_row(rows.last().unwrap(), "x");
+    assert_eq!((retired.dnf, retired.dns, retired.dsq), (1, 0, 0));
+
+    let q = jolpica::parse_results(&fixture("qualifying_2026_22.json"), "QualifyingResults");
+    assert!(!q.is_empty());
+    let m = sync::map_result_row(&q[0], "x");
+    assert_eq!(m.position, Some(1));
+    assert_eq!(m.points, None);
+
+    assert!(jolpica::parse_results(&fixture("sprint_2026_22.json"), "SprintResults").is_empty());
+    assert!(jolpica::parse_schedule(&Value::Null).is_empty());
+}
+
+#[test]
+fn parses_standings() {
+    let d = jolpica::parse_driver_standings(&fixture("driver_standings_2026.json"));
+    let c = jolpica::parse_constructor_standings(&fixture("constructor_standings_2026.json"));
+    assert!(d.len() > 15 && c.len() > 8);
+    assert_eq!(d[0].position.as_deref(), Some("1"));
+}
+
+#[test]
+fn classification_codes() {
+    let row = |pt: &str, status: &str| ResultRow {
+        position: Some("5".into()),
+        position_text: Some(pt.into()),
+        status: Some(status.into()),
+        ..Default::default()
+    };
+    let m = |r: ResultRow| {
+        let x = sync::map_result_row(&r, "d");
+        (x.dnf, x.dns, x.dsq)
+    };
+    assert_eq!(m(row("D", "")), (0, 0, 1));
+    assert_eq!(m(row("5", "Disqualified")), (0, 0, 1));
+    assert_eq!(m(row("W", "")), (0, 1, 0));
+    assert_eq!(m(row("F", "")), (0, 1, 0));
+    assert_eq!(m(row("N", "")), (1, 0, 0));
+    assert_eq!(m(row("5", "Finished")), (0, 0, 0));
+}
+
+// ---- sync + Telegram de-duplication ---------------------------------------
+
+#[test]
+fn sync_imports_and_notifies_once() {
+    let (mut conn, out) = synced_db();
+    assert_eq!(out.year, 2026);
+    assert_eq!(out.new_races.len(), 1, "only round 22 has results");
+    assert_eq!(out.new_races[0].meeting_key, 202622);
+
+    let mut tg = FakeNotifier::default();
+    let n = telegram::notify_new_races(&conn, &out.new_races, Some(&mut tg), true).unwrap();
+    assert_eq!(n, 1);
+    let msg = &tg.sent[0];
+    assert!(
+        msg.starts_with(
+            "🏁 *Qatar Grand Prix*\n\n🥇 Andrea Kimi Antonelli — Mercedes \\(25 pts\\)\n🥈 "
+        ),
+        "{msg}"
+    );
+    assert!(
+        msg.ends_with("\n\n[Full results](https://f1\\.markuska\\.cz/race/202622)"),
+        "{msg}"
+    );
+    assert_eq!(msg.matches('\n').count(), 6);
+
+    // Second run: results already stored → nothing new, nothing sent, no refetch of round 22.
+    let mut api = FakeApi { calls: vec![] };
+    let again = sync::run(&mut conn, &mut api, None, now()).unwrap();
+    assert!(again.new_races.is_empty());
+    assert!(!api.calls.contains(&"results 2026/22".to_string()));
+    assert!(!api.calls.contains(&"qualifying 2026/22".to_string()));
+    let mut tg2 = FakeNotifier::default();
+    telegram::notify_new_races(&conn, &again.new_races, Some(&mut tg2), true).unwrap();
+    assert!(tg2.sent.is_empty());
+
+    // Future sessions are never fetched (Abu Dhabi, round 23).
+    assert!(!api.calls.iter().any(|c| c.ends_with("/23")));
+}
+
+#[test]
+fn no_notify_and_unconfigured_send_nothing() {
+    let (conn, out) = synced_db();
+    let mut tg = FakeNotifier::default();
+    assert_eq!(
+        telegram::notify_new_races(&conn, &out.new_races, Some(&mut tg), false).unwrap(),
+        0
+    );
+    assert!(tg.sent.is_empty());
+    assert_eq!(
+        telegram::notify_new_races(&conn, &out.new_races, None, true).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn markdown_escape() {
+    assert_eq!(
+        telegram::escape("São Paulo Grand Prix (Sprint) 1.5-2!"),
+        "São Paulo Grand Prix \\(Sprint\\) 1\\.5\\-2\\!"
+    );
+}
+
+#[test]
+fn sync_stores_sessions_in_utc_atom() {
+    let (conn, _) = synced_db();
+    let s: String = conn
+        .query_row(
+            "SELECT date_start FROM sessions WHERE session_key = 2026230",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(s.ends_with("+00:00"), "{s}");
+    let m: (String, String) = conn
+        .query_row(
+            "SELECT country_code, date_start FROM meetings WHERE meeting_key = 202623",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(m.0, "UAE");
+}
+
+// ---- rendering --------------------------------------------------------------
+
+#[test]
+fn renders_home_with_next_event_and_last_winner() {
+    let (conn, _) = synced_db();
+    let html = renderer().home(&conn, None, now()).unwrap();
+    assert!(html.contains("Najbližšie podujatie"));
+    assert!(html.contains("Abu Dhabi Grand Prix"));
+    assert!(html.contains("Posledný víťaz"));
+    assert!(html.contains("Andrea Kimi Antonelli"));
+    assert!(html.contains(r#"<script src="/assets/main-abc.js" type="module" crossorigin></script><link rel="stylesheet" href="/assets/main-def.css" crossorigin>"#));
+    assert!(html.contains(r#"<!--# include virtual="/_sync.html" -->"#));
+    // Session times are shown in Europe/Bratislava (CET in December): FP1 09:30 UTC → 10:30.
+    assert!(html.contains("4. 12. · 10:30"), "FP1 local time");
+    assert!(html.contains("o 4 dni"), "countdown");
+    assert!(html.contains("data-countdown=\"2026-12-06T13:00:00+00:00\""));
+}
+
+#[test]
+fn renders_race_standings_driver_constructor_404() {
+    let (conn, _) = synced_db();
+    let r = renderer();
+    let race = r.race(&conn, 202622, now()).unwrap().unwrap();
+    assert!(race.contains("Pretek · Race"));
+    assert!(race.contains(r#"<a href="/driver/antonelli/2026" class="hover:text-f1-red border-0">Andrea Kimi Antonelli</a>"#));
+    assert!(race.contains("DNF"));
+    assert!(r.race(&conn, 999, now()).unwrap().is_none());
+
+    let future = r.race(&conn, 202623, now()).unwrap().unwrap();
+    assert!(future.contains("Ešte sa nekonalo"));
+
+    let st = r.standings(&conn, None, now()).unwrap();
+    assert!(st.contains("Poradie jazdcov · 2026"));
+    assert!(st.contains("/constructor/mercedes/2026"));
+
+    let d = r.driver(&conn, "antonelli", None, now()).unwrap().unwrap();
+    assert!(d.contains("Qatar Grand Prix"));
+    assert!(r.driver(&conn, "nobody", None, now()).unwrap().is_none());
+
+    let c = r
+        .constructor(&conn, "mercedes", Some(2026), now())
+        .unwrap()
+        .unwrap();
+    assert!(c.contains("Pohár") || c.contains("Jazdci · 2026"));
+
+    let nf = r.not_found().unwrap();
+    assert!(nf.contains("<title>Page Not Found · F1 · markuska.cz</title>"));
+    assert!(!nf.contains("_sync.html"));
+}
+
+#[test]
+fn escapes_like_latte() {
+    let conn = db::open_in_memory().unwrap();
+    conn.execute_batch(
+        "INSERT INTO meetings VALUES (202501, 2025, 'A <b>&\"x''s', NULL, 'X', 'X', 'L', 'L', '2025-03-01T00:00:00+00:00', '2025-03-01 10:00:00');",
+    )
+    .unwrap();
+    let html = renderer().race(&conn, 202501, now()).unwrap().unwrap();
+    assert!(html.contains("A &lt;b&gt;&amp;&quot;x&#039;s"), "{html}");
+}
+
+#[test]
+fn sync_fragment_shows_local_time() {
+    let (conn, _) = synced_db();
+    let frag = renderer().sync_fragment(&conn).unwrap();
+    assert!(
+        frag.contains(r#"<time datetime="2026-12-02T13:00:00+01:00">2. 12. 2026 · 13:00</time>"#),
+        "{frag}"
+    );
+}
+
+// ---- incremental generation --------------------------------------------------
+
+#[test]
+fn incremental_build_writes_only_changed_pages() {
+    let (conn, _) = synced_db();
+    let r = renderer();
+    let out = tmpdir("incr");
+
+    let all = site::plan(&conn, None).unwrap();
+    let first = site::build(&r, &conn, &out, &all, now()).unwrap();
+    assert!(first.rendered > 50);
+    assert_eq!(first.written, first.rendered + 1, "+ _sync.html");
+    assert!(out.join("race/202622/index.html").exists());
+    assert!(out.join("driver/antonelli/index.html").exists());
+    assert!(out.join("driver/antonelli/2026/index.html").exists());
+    assert!(out.join("404.html").exists());
+
+    // Same data, same time → nothing rewritten.
+    let year_pages = site::plan(&conn, Some(2026)).unwrap();
+    let again = site::build(&r, &conn, &out, &year_pages, now()).unwrap();
+    assert_eq!(again.written, 0);
+
+    // A result changes → only pages that show it are rewritten.
+    conn.execute(
+        "UPDATE session_results SET points = 26 WHERE session_key = 2026220 AND position = 1",
+        [],
+    )
+    .unwrap();
+    let changed = site::build(&r, &conn, &out, &year_pages, now()).unwrap();
+    assert!(
+        changed.written >= 2 && changed.written < 10,
+        "written {}",
+        changed.written
+    );
+
+    // No temp files left behind.
+    let leftovers = walk(&out)
+        .into_iter()
+        .filter(|p| p.to_string_lossy().ends_with(".tmp"))
+        .count();
+    assert_eq!(leftovers, 0);
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn full_build_swaps_release_atomically() {
+    let (conn, _) = synced_db();
+    let r = renderer();
+    let root = tmpdir("full");
+    let layout = site::Layout { root: root.clone() };
+    assert!(layout.current().is_none());
+    let mut releases = Vec::new();
+    for i in 0..3 {
+        let rel = layout
+            .new_release(now() + chrono::Duration::seconds(i))
+            .unwrap();
+        site::build(&r, &conn, &rel, &site::plan(&conn, None).unwrap(), now()).unwrap();
+        layout.activate(&rel, 2).unwrap();
+        assert_eq!(
+            layout.current().unwrap().canonicalize().unwrap(),
+            rel.canonicalize().unwrap()
+        );
+        releases.push(rel);
+    }
+    assert!(!releases[0].exists(), "old release pruned");
+    assert!(releases[1].exists() && releases[2].exists());
+    assert!(root.join("site/index.html").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p))
+        } else {
+            out.push(p)
+        }
+    }
+    out
+}
+
+// ---- PHP-compatible helpers ---------------------------------------------------
+
+#[test]
+fn php_helpers() {
+    assert_eq!(util::number0(12.5), "13");
+    assert_eq!(util::number0(0.4), "0");
+    assert_eq!(util::number0(437.0), "437");
+    assert_eq!(util::php_int("12"), 12);
+    assert_eq!(util::php_int("x"), 0);
+    assert_eq!(util::php_float("3.5"), 3.5);
+    // summer time
+    assert_eq!(
+        util::local_date("2026-07-05T14:00:00+00:00", "j. n. · H:i").unwrap(),
+        "5. 7. · 16:00"
+    );
+    let t = Utc.with_ymd_and_hms(2026, 12, 6, 13, 0, 0).unwrap();
+    assert_eq!(util::countdown_text(t, now()).unwrap(), "o 4 dni 1 h");
+    assert_eq!(
+        util::countdown_text(t, t - chrono::Duration::minutes(90)).unwrap(),
+        "o 1 h 30 min"
+    );
+    assert_eq!(
+        util::countdown_text(t, t - chrono::Duration::days(1)).unwrap(),
+        "o 1 deň"
+    );
+    assert_eq!(
+        util::countdown_text(t, t - chrono::Duration::days(5)).unwrap(),
+        "o 5 dní"
+    );
+    assert!(util::countdown_text(t, t).is_none());
+    assert_eq!(
+        sync::country_code(Some("Abu Dhabi")).as_deref(),
+        Some("ABU")
+    );
+}
+
+#[test]
+fn env_file_parsing() {
+    let m = f1gen::config::parse_env_file("# c\nexport A=1\nB=\"two words\"\nC='x'\n\nD = y\n");
+    assert_eq!(m["A"], "1");
+    assert_eq!(m["B"], "two words");
+    assert_eq!(m["C"], "x");
+    assert_eq!(m["D"], "y");
+}

@@ -1,0 +1,201 @@
+//! f1gen — syncs F1 data from Jolpica into SQLite, sends Telegram notifications for new
+//! race results and regenerates the static site served by nginx. Run from cron; exits.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use chrono::Utc;
+
+use f1gen::{config::Config, db, jolpica, render, site, sync, telegram};
+
+const USAGE: &str = "usage: f1gen [--full] [--no-sync] [--no-notify] [--year YYYY] [--config FILE]
+
+  --full        rebuild every page into a fresh release and swap it in
+  --no-sync     skip the Jolpica sync (render only)
+  --no-notify   import results without sending Telegram messages
+  --year YYYY   sync a specific season (default: current, falls back to previous)
+  --config FILE env file with F1_ROOT, F1_DB, F1_PUBLIC, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID";
+
+struct Args {
+    full: bool,
+    sync: bool,
+    notify: bool,
+    year: Option<i32>,
+    config: Option<PathBuf>,
+}
+
+fn parse_args() -> Result<Args> {
+    let mut a = Args {
+        full: false,
+        sync: true,
+        notify: true,
+        year: None,
+        config: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--full" => a.full = true,
+            "--no-sync" => a.sync = false,
+            "--no-notify" => a.notify = false,
+            "--year" => a.year = Some(it.next().context("--year needs a value")?.parse()?),
+            "--config" => a.config = Some(it.next().context("--config needs a value")?.into()),
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                std::process::exit(0);
+            }
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    Ok(a)
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("[f1gen] error: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let args = parse_args()?;
+    let cfg = Config::load(args.config.as_deref())?;
+    let started = Instant::now();
+    let now = Utc::now();
+
+    std::fs::create_dir_all(&cfg.root)?;
+    let lock = std::fs::File::create(cfg.root.join(".f1gen.lock"))?;
+    if lock.try_lock().is_err() {
+        println!("[f1gen] another run is in progress, exiting");
+        return Ok(());
+    }
+
+    if let Some(dir) = cfg.db.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut conn = db::open(&cfg.db)?;
+
+    let mut synced_year = None;
+    if args.sync {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .map_err(|_| anyhow::anyhow!("rustls provider already installed"))?;
+        let mut api = jolpica::Jolpica::new()?;
+        let outcome = sync::run(&mut conn, &mut api, args.year, now)?;
+        let mut tg =
+            telegram::Telegram::from_config(cfg.telegram_token.clone(), cfg.telegram_chat.clone())?;
+        telegram::notify_new_races(
+            &conn,
+            &outcome.new_races,
+            tg.as_mut().map(|t| t as &mut dyn telegram::Notifier),
+            args.notify,
+        )?;
+        println!(
+            "[sync] {} API requests, {:.1}s",
+            api.requests,
+            started.elapsed().as_secs_f64()
+        );
+        synced_year = Some(outcome.year as i64);
+    }
+
+    generate(&cfg, &conn, args.full, synced_year)?;
+    println!("[f1gen] total {:.2}s", started.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn generate(
+    cfg: &Config,
+    conn: &rusqlite::Connection,
+    force_full: bool,
+    synced_year: Option<i64>,
+) -> Result<()> {
+    let t = Instant::now();
+    let now = Utc::now();
+    let manifest_path = cfg.public.join("assets/.vite/manifest.json");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .with_context(|| format!("read {}", manifest_path.display()))?;
+    let renderer = render::Renderer::new(render::asset_tags_from_manifest(&manifest)?)?;
+
+    let layout = site::Layout {
+        root: cfg.root.clone(),
+    };
+    let years = db::available_years(conn)?
+        .iter()
+        .map(|y| y.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    // Anything that changes every page: templates, binary version, asset hashes, set of seasons.
+    let signature = format!(
+        "{}|{:016x}|{}",
+        env!("CARGO_PKG_VERSION"),
+        f1gen::templates_hash(),
+        renderer_assets_sig(&manifest)
+    );
+
+    let current = layout.current();
+    let reason = if force_full {
+        Some("--full")
+    } else if current.is_none() {
+        Some("no site yet")
+    } else if db::get_state(conn, "years")?.as_deref() != Some(years.as_str()) {
+        Some("season list changed")
+    } else if db::get_state(conn, "signature")?.as_deref() != Some(signature.as_str()) {
+        Some("templates/assets changed")
+    } else {
+        None
+    };
+
+    match (reason, current) {
+        (None, Some(cur)) => {
+            let year = match synced_year {
+                Some(y) => y,
+                None => db::latest_year(conn)?.unwrap_or(0),
+            };
+            let pages = site::plan(conn, Some(year))?;
+            let st = site::build(&renderer, conn, &cur, &pages, now)?;
+            println!(
+                "[gen] incremental (season {year}): {} pages rendered, {} written, {:.2}s",
+                st.rendered,
+                st.written,
+                t.elapsed().as_secs_f64()
+            );
+        }
+        (reason, _) => {
+            let release = layout.new_release(now)?;
+            let res = (|| -> Result<site::Stats> {
+                site::copy_public(&cfg.public, &release)?;
+                let pages = site::plan(conn, None)?;
+                site::build(&renderer, conn, &release, &pages, now)
+            })();
+            let st = match res {
+                Ok(st) => st,
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&release);
+                    return Err(e);
+                }
+            };
+            layout.activate(&release, 2)?;
+            println!(
+                "[gen] full ({}): {} pages → {}, {:.2}s",
+                reason.unwrap_or("first build"),
+                st.rendered,
+                display(&release),
+                t.elapsed().as_secs_f64()
+            );
+        }
+    }
+    db::set_state(conn, "years", &years)?;
+    db::set_state(conn, "signature", &signature)?;
+    Ok(())
+}
+
+fn renderer_assets_sig(manifest: &str) -> String {
+    render::asset_tags_from_manifest(manifest)
+        .map(|t| format!("{:016x}", f1gen::fnv1a(t.as_bytes())))
+        .unwrap_or_default()
+}
+
+fn display(p: &Path) -> String {
+    p.display().to_string()
+}

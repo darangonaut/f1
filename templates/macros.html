@@ -1,0 +1,44 @@
+{#- Shared fragments (were {define} blocks in @layout.latte / Home). -#}
+{% macro year_nav(years, year, prev_year, next_year, dest) %}
+{% if years|length > 1 %}
+	{% if year != years[0] %}
+		<div class="mb-3">
+			<span class="inline-flex items-stretch border-2 border-black font-black select-none">
+				{% if next_year %}<a href="{{ dest }}{{ next_year }}" class="flex items-center px-5 py-3 text-xl leading-none hover:bg-f1-red hover:text-white" aria-label="Novšia sezóna">‹</a>{% else %}<span class="flex items-center px-5 py-3 text-xl leading-none text-gray-300">‹</span>{% endif %}
+				<span class="flex items-center px-4 py-3 text-base leading-none bg-black text-white tabular-nums border-x-2 border-black">{{ year }}</span>
+				{% if prev_year %}<a href="{{ dest }}{{ prev_year }}" class="flex items-center px-5 py-3 text-xl leading-none hover:bg-f1-red hover:text-white" aria-label="Staršia sezóna">›</a>{% else %}<span class="flex items-center px-5 py-3 text-xl leading-none text-gray-300">›</span>{% endif %}
+			</span>
+		</div>
+	{% endif %}
+	<div class="flex flex-wrap items-center gap-1.5 mb-4">
+		{% for y in years[:5] %}
+			<a href="{{ dest }}{{ y }}" class="px-2.5 py-1 text-[12px] font-bold border-2 {{ 'bg-black text-white border-black' if y == year else 'text-gray-500 border-transparent hover:bg-amber-50 hover:text-black' }}">{{ y }}</a>
+		{% endfor %}
+		{% if years|length > 5 %}
+			<a href="/seasons" class="px-2.5 py-1 text-[14px] font-black border-2 border-transparent text-gray-500 hover:bg-amber-50 hover:text-black leading-none" title="Všetky sezóny">…</a>
+		{% endif %}
+	</div>
+{% endif %}
+{% endmacro %}
+
+{% macro h2(title) %}
+	<h2 class="text-[13px] font-black uppercase tracking-[0.14em] text-black mt-8 mb-3 flex items-center gap-2.5 pb-1.5 border-b-[3px] border-black">
+		<span class="w-3.5 h-3.5 bg-f1-red inline-block shrink-0"></span>
+		{{ title }}
+	</h2>
+{% endmacro %}
+
+{% macro h3(title) %}
+<h3 class="text-[13px] font-black uppercase tracking-[0.14em] mt-8 mb-3 flex items-center gap-2.5 pb-1.5 border-b-[3px] border-black">
+	<span class="w-3.5 h-3.5 bg-f1-red inline-block shrink-0"></span>
+	{{ title }}
+</h3>
+{% endmacro %}
+
+{% macro empty_box(text) %}
+	<div class="bg-white border-2 border-gray-200 p-4 text-center text-gray-500 text-xs font-bold uppercase tracking-wide">{{ text }}</div>
+{% endmacro %}
+
+{% macro rank_cell_class(rank) -%}
+{{ 'bg-black text-f1-red' if rank == 1 else ('bg-gray-500 text-white' if rank == 2 else ('bg-amber-800 text-white' if rank == 3 else 'text-black')) }}
+{%- endmacro %}

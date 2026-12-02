@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-@source "../app/Presentation/**/*.latte";
+@source "../templates/**/*.html";
 
 @theme {
   --color-f1-red: #e10600;
