@@ -20,6 +20,7 @@ pub const TEMPLATES: &[(&str, &str)] = &[
         include_str!("../templates/standings.html"),
     ),
     ("seasons.html", include_str!("../templates/seasons.html")),
+    ("champions.html", include_str!("../templates/champions.html")),
     ("driver.html", include_str!("../templates/driver.html")),
     (
         "constructor.html",
@@ -173,6 +174,49 @@ impl Renderer {
             None,
             true,
             json!({"years": years, "latest": latest}),
+        )
+    }
+
+    pub fn champions(&self, conn: &Connection, now: DateTime<Utc>) -> Result<String> {
+        let rows = db::champions(conn, &now.format("%Y-%m-%d %H:%M:%S").to_string())?;
+
+        // Title count per driver and constructor, most titles first (ties: earliest first title).
+        let tally = |key: &str, name: &str| -> Vec<Json> {
+            let mut order: Vec<String> = Vec::new();
+            let mut acc: std::collections::HashMap<String, (String, Vec<i64>)> = Default::default();
+            for r in rows.iter().rev() {
+                let (Some(id), Some(year)) = (db::text(r, key), db::int(r, "year")) else { continue };
+                let label = db::text(r, name).unwrap_or(id).to_owned();
+                acc.entry(id.to_owned())
+                    .or_insert_with(|| {
+                        order.push(id.to_owned());
+                        (label, Vec::new())
+                    })
+                    .1
+                    .push(year);
+            }
+            let mut list: Vec<(usize, String, String, Vec<i64>)> = order
+                .into_iter()
+                .enumerate()
+                .map(|(i, id)| {
+                    let (label, years) = acc.remove(&id).unwrap_or_default();
+                    (i, id, label, years)
+                })
+                .collect();
+            list.sort_by(|a, b| b.3.len().cmp(&a.3.len()).then(a.0.cmp(&b.0)));
+            list.into_iter()
+                .filter(|e| e.3.len() >= 2)
+                .map(|(_, id, label, years)| json!({"id": id, "name": label, "titles": years.len(), "years": years}))
+                .collect()
+        };
+        let drivers = tally("driver_id", "full_name");
+        let constructors = tally("constructor_id", "constructor_name");
+
+        self.render(
+            "champions.html",
+            Some("Majstri sveta"),
+            true,
+            json!({"champions": rows, "top_drivers": drivers, "top_constructors": constructors}),
         )
     }
 

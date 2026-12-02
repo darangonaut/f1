@@ -21,6 +21,7 @@ pub enum Page {
     Home,
     Season(i64),
     Seasons,
+    Champions,
     Standings(Option<i64>),
     Race(i64),
     Driver(String, Option<i64>),
@@ -35,6 +36,7 @@ impl Page {
             Page::Home => "index.html".into(),
             Page::Season(y) => format!("season/{y}/index.html"),
             Page::Seasons => "seasons/index.html".into(),
+            Page::Champions => "champions/index.html".into(),
             Page::Standings(None) => "standings/index.html".into(),
             Page::Standings(Some(y)) => format!("standings/{y}/index.html"),
             Page::Race(k) => format!("race/{k}/index.html"),
@@ -56,6 +58,7 @@ impl Page {
             Page::Home => Some(r.home(conn, None, now)?),
             Page::Season(y) => Some(r.home(conn, Some(*y), now)?),
             Page::Seasons => Some(r.seasons(conn)?),
+            Page::Champions => Some(r.champions(conn, now)?),
             Page::Standings(y) => Some(r.standings(conn, *y, now)?),
             Page::Race(k) => r.race(conn, *k, now)?,
             Page::Driver(id, y) => r.driver(conn, id, *y, now)?,
@@ -80,6 +83,7 @@ pub fn plan(conn: &Connection, year: Option<i64>) -> Result<Vec<Page>> {
     let mut pages = vec![
         Page::Home,
         Page::Seasons,
+        Page::Champions,
         Page::Standings(None),
         Page::NotFound,
     ];

@@ -405,3 +405,22 @@ pub fn constructor_years(conn: &Connection, year: Option<i64>) -> Result<Vec<(St
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(v)
 }
+
+/// World champions of every finished season (no meeting starting within the last 3 days or later),
+/// newest first: the P1 driver with team and the P1 constructor (that cup exists from 1958).
+pub fn champions(conn: &Connection, now_iso: &str) -> Result<Vec<Row>> {
+    query(
+        conn,
+        "SELECT ds.year, ds.driver_id, ds.points AS total_points, ds.wins,
+                d.full_name, d.team_name, d.country_code,
+                cs.constructor_id, cs.constructor_name
+         FROM driver_standings ds
+         LEFT JOIN drivers d ON d.driver_id = ds.driver_id AND d.year = ds.year
+         LEFT JOIN constructor_standings cs ON cs.year = ds.year AND cs.position = 1
+         WHERE ds.position = 1
+           AND NOT EXISTS (SELECT 1 FROM meetings m
+                           WHERE m.year = ds.year AND datetime(m.date_start, '+3 days') > datetime(?1))
+         ORDER BY ds.year DESC",
+        [now_iso],
+    )
+}
