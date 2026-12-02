@@ -6,90 +6,109 @@ Plaintext F1 stats — Formula 1 results, schedule and standings, in the spirit 
 
 ## Stack
 
-- **Nette 3.2** (PHP 8.5+) — application framework, routing, DI, Latte templates
-- **Tailwind CSS v4** + Vite — utility-first styling, single CSS bundle
-- **MariaDB / SQLite** — Nette\Database. MariaDB on production, SQLite locally
+- **Rust** (`f1gen`, one binary, no running process) — syncs data, sends Telegram notifications, renders static HTML
+- **MiniJinja** templates (`templates/`, ported 1:1 from the former Latte templates)
+- **SQLite** (`rusqlite`, bundled) — data store and Telegram de-duplication state
+- **Tailwind CSS v4** + Vite — utility-first styling, single CSS bundle (`assets/` → `www/assets/`)
+- **nginx** serves the generated files; the footer "Posledná aktualizácia" is an SSI include
 - **Jolpica-F1 API** — race data source (https://api.jolpi.ca/ergast/), the community successor to Ergast
+
+The original Nette 3 + Latte + MariaDB app lives in [`legacy-php/`](legacy-php/) for reference.
 
 ## Project layout
 
 ```
 f1/
-├── app/
-│   ├── Bootstrap.php
-│   ├── Core/RouterFactory.php
-│   ├── Presentation/
-│   │   ├── @layout.latte          # shell with Tailwind classes
-│   │   ├── BasePresenter.php       # injects F1Repository + last-sync time
-│   │   ├── Home/                   # season overview + last winner
-│   │   ├── Race/                   # one meeting detail (all sessions)
-│   │   └── Standings/              # driver + constructor championship
-│   ├── Repositories/F1Repository.php   # all DB queries
-│   └── Services/JolpicaClient.php      # HTTP client, used only by sync
-├── assets/
-│   ├── main.css                    # Tailwind entry + theme tokens
-│   └── main.js                     # imports CSS
-├── bin/
-│   ├── sync-f1.php                 # cron job (every 15 min on prod)
-│   └── test-telegram.php           # manual Telegram notification test
-├── config/
-│   ├── common.neon                 # DB, assets, services
-│   ├── services.neon
-│   └── local.neon                  # NOT in git — prod-specific overrides
-├── db/schema.sql                   # tables for meetings/sessions/drivers/results
-├── www/                            # webroot — index.php, favicon.svg, /assets/
-└── package.json / vite.config.ts
+├── src/
+│   ├── main.rs          # CLI: sync → notify → generate
+│   ├── jolpica.rs       # throttled API client + response parsing
+│   ├── sync.rs          # Jolpica → SQLite (port of the old bin/sync-f1.php)
+│   ├── telegram.rs      # race-result notifications (MarkdownV2)
+│   ├── db.rs            # schema bootstrap + page queries (port of F1Repository)
+│   ├── render.rs        # MiniJinja env + presenter logic
+│   ├── site.rs          # page inventory, incremental/full builds, atomic writes
+│   └── util.rs          # PHP-compatible date/number helpers, Europe/Bratislava
+├── templates/           # base, home, race, standings, seasons, driver, constructor, 404
+├── tests/               # cargo tests + Jolpica fixtures
+├── assets/              # Tailwind entry (main.css) + main.js → Vite → www/assets/
+├── www/                 # static files copied into every release (favicon, icons, manifest)
+├── db/schema.sql
+├── deploy/              # nginx vhost, cron entry, env file template
+├── bin/deploy.sh        # build locally, ship, regenerate
+├── bin/migrate-mariadb.py  # one-off MariaDB → SQLite copy (done 2026-12)
+└── legacy-php/          # former Nette app (not deployed anymore)
 ```
 
-## Data flow
+## How it works
 
 ```
-                    cron (every 15 min)
- Jolpica-F1 API ───► bin/sync-f1.php ─────► MariaDB
-                                              │
-                                              ▼
-                                      F1Repository
-                                              │
-                                              ▼
-              HomePresenter / RacePresenter / StandingsPresenter
-                                              │
-                                              ▼
-                                       Latte templates
+cron */15 ─► f1gen ─► Jolpica-F1 API ─► SQLite ─► Telegram (new race results only)
+                                          │
+                                          ▼
+                          static/releases/<stamp>/**/index.html ◄─ nginx (try_files + SSI)
 ```
 
-**Page requests never call the API directly.** They read from DB → fast load (~150 ms).
+- **Incremental run** (every cron run): pages of the synced season + global pages
+  (`/`, `/seasons`, `/standings`, 404) are re-rendered; a file is rewritten only when its
+  bytes changed (temp file + rename, so a page is never half-written). Time-dependent
+  pages (countdown, "live"/"next" markers) are therefore at most 15 min old; the home
+  page countdown is additionally refreshed in the browser.
+- **Full run** (`--full`, first run, new season in the DB, or changed templates/assets):
+  everything (~4 400 pages) is rendered into a fresh `releases/<stamp>` directory and the
+  `site` symlink is swapped atomically; the previous release is kept, older ones pruned.
+- **Telegram de-duplication**: results of a session are imported only once; a notification
+  is sent only when a main-race classification is imported for the first time.
+
+```bash
+f1gen [--full] [--no-sync] [--no-notify] [--year YYYY] [--config FILE]
+```
+
+Configuration (env vars or `--config` env file): `F1_ROOT` (site root with `site` symlink
+and `releases/`), `F1_DB`, `F1_PUBLIC` (static assets to copy), `TELEGRAM_BOT_TOKEN`,
+`TELEGRAM_CHAT_ID`.
 
 ## Local dev
 
 ```bash
-# 1. Dependencies
-composer install
-npm ci
-
-# 2. Build assets
-npm run build       # or: npm run dev for HMR
-
-# 3. Pull data into local SQLite (db.sqlite)
-php bin/sync-f1.php
-
-# 4. Open in browser
+npm ci && npm run build                     # www/assets + manifest
+cargo test && cargo clippy --all-targets
+F1_ROOT=/tmp/f1 F1_PUBLIC=www cargo run -- --full   # sync + build into /tmp/f1/site
+python3 -m http.server -d /tmp/f1/site 8000          # (no SSI footer locally)
 ```
 
-Project is linked in Herd from `www/` subdirectory → http://f1.test.
+## Production (f1.markuska.cz)
+
+| Path | What |
+|---|---|
+| `/var/www/f1/gen/f1gen` | binary (built on the Mac with `cargo zigbuild`, never on the server) |
+| `/var/www/f1/gen/f1gen.env` | config incl. Telegram secrets (owner `f1`, `chmod 600`) |
+| `/var/www/f1/gen/public/` | Vite build + favicon etc. |
+| `/var/www/f1/data/f1.sqlite` | data |
+| `/var/www/f1/static/site` → `releases/<stamp>` | nginx root |
+| `/etc/cron.d/f1gen` | `*/15` run as user `f1`, log in `/var/log/f1-sync.log` |
+| `/etc/nginx/sites-available/f1.markuska.cz` | see `deploy/nginx-f1.markuska.cz.conf` |
+
+Deploy: `bin/deploy.sh` (tests, cross-compiles for glibc 2.39, builds assets, rsyncs,
+regenerates the site — template/asset changes trigger a full rebuild — and smoke-tests).
+
+Migrated from Nette/MariaDB on 2026-12-02: the MariaDB `f1` database, the PHP-FPM pool
+config (`/etc/php/8.6/fpm/pool.d/f1.conf.disabled`) and the old checkout in
+`/var/www/f1/app` were left in place (not deleted).
 
 ## Routes
 
-| URL | Presenter |
+| URL | Page |
 |---|---|
-| `/` · `/season/<year>` | Home — season overview, next event + countdown, last winner |
+| `/` · `/season/<year>` | Home — season overview, next event + countdown, last winner / champion |
+| `/seasons` | All seasons |
 | `/race/<meetingKey>` | Race — all sessions of one meeting with results |
 | `/standings` · `/standings/<year>` | Standings — driver + constructor championship |
-| `/driver/<number>[/<year>]` | Driver — season stats + race-by-race results |
-| `/constructor/<slug>[/<year>]` | Constructor — drivers + per-round results |
+| `/driver/<id>[/<year>]` | Driver — season stats + race-by-race results |
+| `/constructor/<id>[/<year>]` | Constructor — drivers + per-round results |
 
 ## Jolpica-F1 caveats
 
-- **Rate limit:** community API (~4 req/s burst, 500/h sustained for anon). JolpicaClient throttles to ~300 ms between calls; a full-season sync is well under the cap.
+- **Rate limit:** community API (~4 req/s burst, 500/h sustained for anon). f1gen throttles to 300 ms between calls (3 attempts); a regular run makes ~3 requests.
 - **Result lag:** classifications usually appear within ~1h of a session. The cron fills gaps on subsequent runs.
 - **No telemetry:** Ergast-style data only (results/standings) — no live timing, weather or race-control feeds.
 - **Synthetic keys:** Ergast has no numeric meeting/session keys, so the sync derives them: `meeting_key = year*100 + round`, `session_key = meeting_key*10 + offset` (Race 0, Qualifying 1, Sprint 2, Sprint Q 3, FP1–3 4–6). Sprint is stored as `session_type='Race'` so its points feed standings.
