@@ -1,0 +1,464 @@
+//! Page rendering: MiniJinja environment + the presenter logic of the old Nette app.
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
+use minijinja::value::{Serde, Value};
+use minijinja::{AutoEscape, Environment, Error, Output, State};
+use rusqlite::Connection;
+use serde_json::{Map, Value as Json, json};
+
+use crate::db::{self, Row};
+use crate::util::{LOCAL_TZ, atom, countdown_text, local_date, number0, parse_ts, php_date};
+
+pub const TEMPLATES: &[(&str, &str)] = &[
+    ("base.html", include_str!("../templates/base.html")),
+    ("macros.html", include_str!("../templates/macros.html")),
+    ("home.html", include_str!("../templates/home.html")),
+    ("race.html", include_str!("../templates/race.html")),
+    (
+        "standings.html",
+        include_str!("../templates/standings.html"),
+    ),
+    ("seasons.html", include_str!("../templates/seasons.html")),
+    ("driver.html", include_str!("../templates/driver.html")),
+    (
+        "constructor.html",
+        include_str!("../templates/constructor.html"),
+    ),
+    ("404.html", include_str!("../templates/404.html")),
+    ("_sync.html", include_str!("../templates/_sync.html")),
+];
+
+/// HTML escaping like PHP's htmlspecialchars(ENT_QUOTES) — what Latte does.
+fn write_html_escaped(out: &mut Output, s: &str) -> std::fmt::Result {
+    let mut last = 0;
+    for (i, b) in s.bytes().enumerate() {
+        let rep = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&#039;",
+            _ => continue,
+        };
+        out.write_str(&s[last..i])?;
+        out.write_str(rep)?;
+        last = i + 1;
+    }
+    out.write_str(&s[last..])
+}
+
+/// Formatter: none/undefined print as empty (like PHP null), floats print like PHP.
+fn formatter(out: &mut Output, state: &mut State, value: &Value) -> Result<(), Error> {
+    if value.is_none() || value.is_undefined() {
+        return Ok(());
+    }
+    let s = match f64::try_from(value.clone()).ok() {
+        Some(f)
+            if value.kind() == minijinja::value::ValueKind::Number && value.as_i64().is_none() =>
+        {
+            if f.fract() == 0.0 {
+                format!("{}", f as i64)
+            } else {
+                f.to_string()
+            }
+        }
+        _ => value.to_string(),
+    };
+    if value.is_safe() || matches!(state.auto_escape(), AutoEscape::None) {
+        out.write_str(&s)?;
+    } else {
+        write_html_escaped(out, &s)?;
+    }
+    Ok(())
+}
+
+fn as_f64(v: &Value) -> f64 {
+    f64::try_from(v.clone()).unwrap_or(0.0)
+}
+
+pub struct Renderer {
+    env: Environment<'static>,
+    asset_tags: String,
+}
+
+impl Renderer {
+    /// `asset_tags` = the `<script>`/`<link>` tags of the Vite entry (see [`asset_tags_from_manifest`]).
+    pub fn new(asset_tags: String) -> Result<Self> {
+        let mut env = Environment::new();
+        env.set_syntax(
+            minijinja::syntax::SyntaxConfig::builder()
+                .trim_blocks(true)
+                .lstrip_blocks(true)
+                .build()?,
+        );
+        env.set_undefined_behavior(minijinja::UndefinedBehavior::Lenient);
+        env.set_auto_escape_callback(|name| {
+            if name.ends_with(".html") {
+                AutoEscape::Html
+            } else {
+                AutoEscape::None
+            }
+        });
+        env.set_formatter(formatter);
+        env.add_filter("num0", |v: Value| number0(as_f64(&v)));
+        env.add_filter("nn", |v: Value, fallback: Value| {
+            if v.is_none() || v.is_undefined() {
+                fallback
+            } else {
+                v
+            }
+        });
+        env.add_filter("date", |v: Value, fmt: String| -> Value {
+            match v.as_str().and_then(|s| local_date(s, &fmt)) {
+                Some(s) => Value::from(s),
+                None => Value::from(()),
+            }
+        });
+        for (name, src) in TEMPLATES {
+            env.add_template(name, src)
+                .with_context(|| format!("template {name}"))?;
+        }
+        Ok(Self { env, asset_tags })
+    }
+
+    fn render(
+        &self,
+        name: &str,
+        title: Option<&str>,
+        show_sync: bool,
+        ctx: Json,
+    ) -> Result<String> {
+        let mut ctx = match ctx {
+            Json::Object(m) => m,
+            _ => Map::new(),
+        };
+        ctx.insert("title".into(), title.map(Json::from).unwrap_or(Json::Null));
+        ctx.insert("show_sync".into(), Json::Bool(show_sync));
+        let mut v: Value = Value::from(Serde(Json::Object(ctx)));
+        // asset tags must stay unescaped
+        v = minijinja::context! { asset_tags => Value::from_safe_string(self.asset_tags.clone()), ..v };
+        let tmpl = self.env.get_template(name)?;
+        tmpl.render(v).with_context(|| format!("render {name}"))
+    }
+
+    pub fn not_found(&self) -> Result<String> {
+        self.render("404.html", Some("Page Not Found"), false, json!({}))
+    }
+
+    /// Footer fragment pulled into every page by nginx SSI.
+    pub fn sync_fragment(&self, conn: &Connection) -> Result<String> {
+        let last = db::last_sync_at(conn)?.and_then(|s| parse_ts(&s));
+        let (iso, text) = match last {
+            Some(dt) => {
+                let l = dt.with_timezone(&LOCAL_TZ);
+                (
+                    Json::from(php_date(&l, "c")),
+                    Json::from(php_date(&l, "j. n. Y · H:i")),
+                )
+            }
+            None => (Json::Null, Json::Null),
+        };
+        let tmpl = self.env.get_template("_sync.html")?;
+        Ok(tmpl.render(Value::from(Serde(
+            json!({"last_sync_iso": iso, "last_sync_text": text}),
+        )))?)
+    }
+
+    pub fn seasons(&self, conn: &Connection) -> Result<String> {
+        let years = db::available_years(conn)?;
+        let latest = db::latest_year(conn)?;
+        self.render(
+            "seasons.html",
+            None,
+            true,
+            json!({"years": years, "latest": latest}),
+        )
+    }
+
+    pub fn standings(
+        &self,
+        conn: &Connection,
+        year: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Result<String> {
+        let year = resolve_year(conn, year, now)?;
+        let mut ctx = year_nav_ctx(conn, year)?;
+        ctx.insert("drivers".into(), rows(db::driver_standings(conn, year)?));
+        ctx.insert(
+            "constructors".into(),
+            rows(db::constructor_standings(conn, year)?),
+        );
+        self.render("standings.html", None, true, Json::Object(ctx))
+    }
+
+    pub fn race(
+        &self,
+        conn: &Connection,
+        meeting_key: i64,
+        now: DateTime<Utc>,
+    ) -> Result<Option<String>> {
+        let Some(meeting) = db::meeting(conn, meeting_key)? else {
+            return Ok(None);
+        };
+        let year = db::int(&meeting, "year").unwrap_or(0);
+        let mut sessions = Vec::new();
+        for s in db::sessions(conn, meeting_key)? {
+            let end = db::text(&s, "date_end").and_then(parse_ts);
+            let is_future = end.is_none_or(|e| e > now);
+            let positions = if is_future {
+                Vec::new()
+            } else {
+                db::session_results(conn, db::int(&s, "session_key").unwrap_or(0), year)?
+            };
+            sessions.push(json!({"session": s, "positions": positions, "is_future": is_future}));
+        }
+        self.render(
+            "race.html",
+            None,
+            true,
+            json!({"meeting": meeting, "sessions": sessions}),
+        )
+        .map(Some)
+    }
+
+    pub fn driver(
+        &self,
+        conn: &Connection,
+        id: &str,
+        year: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Result<Option<String>> {
+        let year = resolve_year(conn, year, now)?;
+        let Some(driver) = db::driver(conn, id, year)? else {
+            return Ok(None);
+        };
+        let st = db::driver_season_stats(conn, id, year)?;
+        let ctx = json!({
+            "year": year,
+            "driver": driver,
+            "stats": {
+                "position": st.position, "total_points": st.total_points, "wins": st.wins,
+                "podiums": st.podiums, "poles": st.poles, "best_finish": st.best_finish,
+            },
+            "season": db::driver_season(conn, id, year)?,
+            "rank": st.position,
+        });
+        self.render("driver.html", None, true, ctx).map(Some)
+    }
+
+    pub fn constructor(
+        &self,
+        conn: &Connection,
+        id: &str,
+        year: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Result<Option<String>> {
+        let year = resolve_year(conn, year, now)?;
+        let Some(constructor) = db::constructor(conn, id, year)? else {
+            return Ok(None);
+        };
+        // Group per meeting, keeping first-seen order (date ASC).
+        let mut season: Vec<Map<String, Json>> = Vec::new();
+        for r in db::constructor_season(conn, id, year)? {
+            let mk = db::int(&r, "meeting_key").unwrap_or(0);
+            let pts = db::float(&r, "points").unwrap_or(0.0);
+            let idx = match season
+                .iter()
+                .position(|g| g["meeting_key"].as_i64() == Some(mk))
+            {
+                Some(i) => i,
+                None => {
+                    let mut g = Map::new();
+                    g.insert("meeting_key".into(), json!(mk));
+                    g.insert(
+                        "meeting_name".into(),
+                        r.get("meeting_name").cloned().unwrap_or(Json::Null),
+                    );
+                    g.insert("points".into(), json!(0.0));
+                    g.insert("drivers".into(), json!([]));
+                    season.push(g);
+                    season.len() - 1
+                }
+            };
+            let g = &mut season[idx];
+            let total = g["points"].as_f64().unwrap_or(0.0) + pts;
+            g.insert("points".into(), json!(total));
+            if let Some(Json::Array(ds)) = g.get_mut("drivers") {
+                ds.push(Json::Object(r));
+            }
+        }
+        let ctx = json!({
+            "year": year,
+            "constructor": constructor,
+            "drivers": db::constructor_drivers(conn, id, year)?,
+            "season": season,
+        });
+        self.render("constructor.html", None, true, ctx).map(Some)
+    }
+
+    pub fn home(&self, conn: &Connection, year: Option<i64>, now: DateTime<Utc>) -> Result<String> {
+        let year = resolve_year(conn, year, now)?;
+        let mut meetings = db::meetings(conn, year)?;
+        let three_days = chrono::Duration::days(3);
+        let start_of = |m: &Row| db::text(m, "date_start").and_then(parse_ts).unwrap_or(now);
+
+        // header: live OR next upcoming; list arrow: strictly upcoming only
+        let header_next = meetings
+            .iter()
+            .find(|m| start_of(m) + three_days > now)
+            .cloned();
+        let next_upcoming_key = meetings
+            .iter()
+            .find(|m| start_of(m) > now)
+            .and_then(|m| db::int(m, "meeting_key"));
+        let any_live = meetings.iter().any(|m| {
+            let s = start_of(m);
+            s <= now && s + three_days >= now
+        });
+
+        for m in meetings.iter_mut() {
+            let start = start_of(m);
+            let end = start + three_days;
+            let is_past = end < now;
+            let is_live = start <= now && end >= now;
+            let key = db::int(m, "meeting_key");
+            let is_next = !any_live
+                && !is_past
+                && !is_live
+                && next_upcoming_key.is_some()
+                && key == next_upcoming_key;
+            let mut winner = Json::Null;
+            if is_past
+                && let Some(w) = db::meeting_winner(conn, key.unwrap_or(0), year)?
+                && let Some(name) = db::text(&w, "full_name").filter(|s| !s.is_empty())
+            {
+                winner = Json::from(name);
+            }
+            m.insert("is_past".into(), Json::Bool(is_past));
+            m.insert("is_live".into(), Json::Bool(is_live));
+            m.insert("is_next".into(), Json::Bool(is_next));
+            m.insert("winner".into(), winner);
+        }
+
+        // Season over → World Champion; in progress → most recent race winner.
+        let mut champion = Json::Null;
+        let mut constructor_champion = Json::Null;
+        let mut last_results = Json::Null;
+        if header_next.is_none() {
+            if let Some(c) = db::driver_standings(conn, year)?.into_iter().next() {
+                champion = Json::Object(c);
+            }
+            if let Some(c) = db::constructor_standings(conn, year)?.into_iter().next() {
+                constructor_champion = Json::Object(c);
+            }
+        } else {
+            for m in meetings.iter().rev() {
+                if m.get("is_past") != Some(&Json::Bool(true)) {
+                    continue;
+                }
+                if let Some(w) =
+                    db::meeting_winner(conn, db::int(m, "meeting_key").unwrap_or(0), year)?
+                    && db::text(&w, "full_name").is_some_and(|s| !s.is_empty())
+                {
+                    last_results = json!({
+                        "meeting": m,
+                        "winner": {"full_name": w.get("full_name"), "team_name": w.get("team_name")},
+                    });
+                    break;
+                }
+            }
+        }
+
+        let mut next_schedule = Json::Null;
+        if let Some(next) = &header_next {
+            let mut sessions = db::sessions(conn, db::int(next, "meeting_key").unwrap_or(0))?;
+            sessions.reverse(); // ASC by date_start
+            let mut race_start = None;
+            for s in sessions.iter_mut() {
+                let done = db::text(s, "date_end")
+                    .and_then(parse_ts)
+                    .is_some_and(|e| e < now);
+                if race_start.is_none() && db::text(s, "session_name") == Some("Race") {
+                    race_start = db::text(s, "date_start").and_then(parse_ts);
+                }
+                s.insert("is_done".into(), Json::Bool(done));
+            }
+            let countdown = race_start.map(|t| match countdown_text(t, now) {
+                None => json!({"live": true, "text": null, "target": atom(t)}),
+                Some(text) => json!({"live": false, "text": text, "target": atom(t)}),
+            });
+            next_schedule = json!({"sessions": sessions, "countdown": countdown});
+        }
+
+        let mut ctx = year_nav_ctx(conn, year)?;
+        ctx.insert(
+            "next".into(),
+            header_next.map(Json::Object).unwrap_or(Json::Null),
+        );
+        ctx.insert("next_schedule".into(), next_schedule);
+        ctx.insert("last_results".into(), last_results);
+        ctx.insert("champion".into(), champion);
+        ctx.insert("constructor_champion".into(), constructor_champion);
+        ctx.insert("meetings".into(), rows(meetings));
+        self.render("home.html", None, true, Json::Object(ctx))
+    }
+}
+
+fn rows(r: Vec<Row>) -> Json {
+    Json::Array(r.into_iter().map(Json::Object).collect())
+}
+
+/// `$year ?? latest ?? date('Y')`
+fn resolve_year(conn: &Connection, year: Option<i64>, now: DateTime<Utc>) -> Result<i64> {
+    Ok(match year {
+        Some(y) => y,
+        None => match db::latest_year(conn)? {
+            Some(y) => y,
+            None => php_date(&now.with_timezone(&LOCAL_TZ), "Y").parse()?,
+        },
+    })
+}
+
+fn year_nav_ctx(conn: &Connection, year: i64) -> Result<Map<String, Json>> {
+    let years = db::available_years(conn)?;
+    let idx = years.iter().position(|&y| y == year);
+    let next_year = idx.filter(|&i| i > 0).map(|i| years[i - 1]);
+    let prev_year = idx.and_then(|i| years.get(i + 1).copied());
+    let mut m = Map::new();
+    m.insert("year".into(), json!(year));
+    m.insert("years".into(), json!(years));
+    m.insert("next_year".into(), json!(next_year));
+    m.insert("prev_year".into(), json!(prev_year));
+    Ok(m)
+}
+
+/// Build the `<script>`/`<link>` tags for the `main.js` Vite entry exactly like Nette's `{asset}`.
+pub fn asset_tags_from_manifest(manifest: &str) -> Result<String> {
+    let m: Json = serde_json::from_str(manifest).context("vite manifest")?;
+    let entry = &m["main.js"];
+    let file = entry["file"].as_str().context("manifest: main.js.file")?;
+    let mut tags = format!(r#"<script src="/assets/{file}" type="module" crossorigin></script>"#);
+    if let Some(css) = entry["css"].as_array() {
+        for c in css.iter().filter_map(|c| c.as_str()) {
+            tags.push_str(&format!(
+                r#"<link rel="stylesheet" href="/assets/{c}" crossorigin>"#
+            ));
+        }
+    }
+    Ok(tags)
+}
+
+/// Raw template sources (for change detection).
+pub const TEMPLATE_SOURCES: [&str; 10] = [
+    TEMPLATES[0].1,
+    TEMPLATES[1].1,
+    TEMPLATES[2].1,
+    TEMPLATES[3].1,
+    TEMPLATES[4].1,
+    TEMPLATES[5].1,
+    TEMPLATES[6].1,
+    TEMPLATES[7].1,
+    TEMPLATES[8].1,
+    TEMPLATES[9].1,
+];

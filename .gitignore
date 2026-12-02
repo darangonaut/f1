@@ -8,3 +8,5 @@ log/
 www/assets/
 db.sqlite
 .env
+target/
+*.bak
