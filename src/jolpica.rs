@@ -214,19 +214,38 @@ impl Jolpica {
         self.last_request = Some(Instant::now());
     }
 
-    /// GET `{BASE}/{path}/?format=json&limit=100`; `Value::Null` after three failed attempts.
+    /// GET `{BASE}/{path}/?format=json&limit=100`; `Value::Null` after the attempts run out.
+    /// A 429 waits out Jolpica's `Retry-After` (sustained limit is ~500 requests/hour) instead of
+    /// giving up, so a rate-limited round is never mistaken for "no results yet".
     fn get(&mut self, path: &str) -> Value {
         let url = format!("{BASE_URL}/{path}/?format=json&limit=100");
-        for _ in 0..3 {
+        let mut attempt = 0;
+        while attempt < 6 {
+            attempt += 1;
             self.throttle();
             self.requests += 1;
-            let resp = self
-                .http
-                .get(&url)
-                .header("Accept", "application/json")
-                .send();
+            let resp = match self.http.get(&url).header("Accept", "application/json").send() {
+                Ok(resp) => resp,
+                Err(e) => {
+                    eprintln!("[jolpica] {path}: {e}");
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+            };
+            if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                let wait = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(60)
+                    .clamp(5, 600);
+                eprintln!("[jolpica] {path}: 429, waiting {wait}s");
+                std::thread::sleep(Duration::from_secs(wait));
+                continue;
+            }
             match resp
-                .and_then(|r| r.error_for_status())
+                .error_for_status()
                 .and_then(|r| r.text())
                 .map(|t| serde_json::from_str::<Value>(&t).unwrap_or(Value::Null))
             {
@@ -234,7 +253,7 @@ impl Jolpica {
                 Ok(_) => eprintln!("[jolpica] {path}: unexpected payload"),
                 Err(e) => eprintln!("[jolpica] {path}: {e}"),
             }
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_secs(2));
         }
         Value::Null
     }
