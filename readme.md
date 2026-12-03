@@ -92,9 +92,9 @@ python3 -m http.server -d /tmp/f1/site 8000          # (no SSI footer locally)
 Deploy: `bin/deploy.sh` (tests, cross-compiles for glibc 2.39, builds assets, rsyncs,
 regenerates the site — template/asset changes trigger a full rebuild — and smoke-tests).
 
-Migrated from Nette/MariaDB on 2026-12-02: the MariaDB `f1` database, the PHP-FPM pool
-config (`/etc/php/8.6/fpm/pool.d/f1.conf.disabled`) and the old checkout in
-`/var/www/f1/app` were left in place (not deleted).
+Migrated from Nette/MariaDB on 2026-12-02. On 2026-12-03 the MariaDB `f1` database (dump in
+`/root/db-backup-20261203/f1.sql.gz`), the disabled PHP-FPM pool and cron and the old checkout in
+`/var/www/f1/app` were deleted; the PHP code stays in [`legacy-php/`](legacy-php/).
 
 ## Routes
 
