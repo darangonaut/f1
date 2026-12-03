@@ -28,7 +28,7 @@ f1/
 │   ├── render.rs        # MiniJinja env + presenter logic
 │   ├── site.rs          # page inventory, incremental/full builds, atomic writes
 │   └── util.rs          # PHP-compatible date/number helpers, Europe/Bratislava
-├── templates/           # base, home, race, standings, seasons, driver, constructor, 404
+├── templates/           # base, home, race, standings, seasons, champions, driver, constructor, 404
 ├── tests/               # cargo tests + Jolpica fixtures
 ├── assets/              # Tailwind entry (main.css) + main.js → Vite → www/assets/
 ├── www/                 # static files copied into every release (favicon, icons, manifest)
@@ -49,7 +49,8 @@ cron */15 ─► f1gen ─► Jolpica-F1 API ─► SQLite ─► Telegram (new 
 ```
 
 - **Incremental run** (every cron run): pages of the synced season + global pages
-  (`/`, `/seasons`, `/standings`, 404) are re-rendered; a file is rewritten only when its
+  (`/`, `/seasons`, `/standings`, `/champions`, 404) are re-rendered; only the current season is
+  fetched from Jolpica, older seasons stay in SQLite as they are; a file is rewritten only when its
   bytes changed (temp file + rename, so a page is never half-written). Time-dependent
   pages (countdown, "live"/"next" markers) are therefore at most 15 min old; the home
   page countdown is additionally refreshed in the browser.
@@ -101,6 +102,7 @@ config (`/etc/php/8.6/fpm/pool.d/f1.conf.disabled`) and the old checkout in
 |---|---|
 | `/` · `/season/<year>` | Home — season overview, next event + countdown, last winner / champion |
 | `/seasons` | All seasons |
+| `/champions` | World champions — every season's driver + constructor champion, title tallies (≥ 2) |
 | `/race/<meetingKey>` | Race — all sessions of one meeting with results |
 | `/standings` · `/standings/<year>` | Standings — driver + constructor championship |
 | `/driver/<id>[/<year>]` | Driver — season stats + race-by-race results |
@@ -108,7 +110,7 @@ config (`/etc/php/8.6/fpm/pool.d/f1.conf.disabled`) and the old checkout in
 
 ## Jolpica-F1 caveats
 
-- **Rate limit:** community API (~4 req/s burst, 500/h sustained for anon). f1gen throttles to 300 ms between calls (3 attempts); a regular run makes ~3 requests.
+- **Rate limit:** community API (~4 req/s burst, 500/h sustained for anon). f1gen throttles to 300 ms between calls, retries up to 6× and on HTTP 429 waits out `Retry-After` (5–600 s) instead of giving up — giving up used to leave holes in historical results. A regular run makes ~3 requests.
 - **Result lag:** classifications usually appear within ~1h of a session. The cron fills gaps on subsequent runs.
 - **No telemetry:** Ergast-style data only (results/standings) — no live timing, weather or race-control feeds.
 - **Synthetic keys:** Ergast has no numeric meeting/session keys, so the sync derives them: `meeting_key = year*100 + round`, `session_key = meeting_key*10 + offset` (Race 0, Qualifying 1, Sprint 2, Sprint Q 3, FP1–3 4–6). Sprint is stored as `session_type='Race'` so its points feed standings.
@@ -130,4 +132,4 @@ config (`/etc/php/8.6/fpm/pool.d/f1.conf.disabled`) and the old checkout in
 
 ## License
 
-Public domain. Data © Formula 1, fetched via the Jolpica-F1 API (free, unaffiliated).
+[MIT](LICENSE). Data © Formula 1, fetched via the Jolpica-F1 API (free, unaffiliated).

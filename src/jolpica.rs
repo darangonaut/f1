@@ -1,6 +1,6 @@
 //! Client for the Jolpica-F1 API (https://api.jolpi.ca/ergast/), the community
-//! successor to Ergast. Throttled to one request per 300 ms with three attempts,
-//! like the old PHP client; failures degrade to "no data" so a flaky API never
+//! successor to Ergast. Throttled to one request per 300 ms with up to six attempts,
+//! waiting out Retry-After on 429; failures degrade to "no data" so a flaky API never
 //! aborts the whole run.
 
 use std::time::{Duration, Instant};
