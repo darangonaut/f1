@@ -137,6 +137,17 @@ pub fn sessions(conn: &Connection, meeting_key: i64) -> Result<Vec<Row>> {
     )
 }
 
+/// The main Race session of a meeting (its start and estimated end).
+pub fn race_session(conn: &Connection, meeting_key: i64) -> Result<Option<Row>> {
+    query_one(
+        conn,
+        "SELECT date_start, date_end FROM sessions
+         WHERE meeting_key = ? AND session_name = 'Race'
+         ORDER BY date_start ASC LIMIT 1",
+        [meeting_key],
+    )
+}
+
 pub fn meeting(conn: &Connection, meeting_key: i64) -> Result<Option<Row>> {
     query_one(
         conn,

@@ -256,13 +256,37 @@ fn renders_home_with_next_event_and_last_winner() {
     // Season strip: past races coloured by the winner's team, legend counts wins per team.
     assert!(html.contains("background: #00A19C"), "Mercedes colour in the strip");
     assert!(html.contains(r#"<span class="font-semibold">Mercedes</span>"#), "legend");
-    assert!(html.contains("border-dashed"), "next race cell");
+    assert!(html.contains(r#"class="block border-2 border-ink""#), "next race cell is an outline");
     assert!(html.contains(r#"<script src="/assets/main-abc.js" type="module" crossorigin></script><link rel="stylesheet" href="/assets/main-def.css" crossorigin>"#));
     assert!(html.contains(r#"<!--# include virtual="/_sync.html" -->"#));
     // Session times are shown in Europe/Bratislava (CET in December): FP1 09:30 UTC → 10:30.
     assert!(html.contains("Tréning 1 4. 12. 10:30"), "FP1 local time");
     assert!(html.contains("o 4 dni"), "countdown");
     assert!(html.contains("data-countdown=\"2026-12-06T13:00:00+00:00\""));
+}
+
+#[test]
+fn weekend_in_progress_is_not_a_race_in_progress() {
+    let (conn, _) = synced_db();
+    let r = renderer();
+    // Sunday 12:00 local: practice and qualifying are done, the race starts at 14:00.
+    let sunday = Utc.with_ymd_and_hms(2026, 12, 6, 11, 0, 0).unwrap();
+    let html = r.home(&conn, None, sunday).unwrap();
+    assert!(html.contains("Dnes o 14:00"), "list shows the race time");
+    assert!(html.contains("6. 12."), "list shows the race date, not the weekend start");
+    assert!(!html.contains("pretek beží"));
+    assert!(!html.contains("Práve prebieha"));
+    assert!(html.contains("Víťazstvá tímov v sezóne"));
+
+    // During the race the row says so.
+    let during = Utc.with_ymd_and_hms(2026, 12, 6, 14, 0, 0).unwrap();
+    let html = r.home(&conn, None, during).unwrap();
+    assert!(html.contains("pretek beží"));
+    assert!(html.contains("Práve prebieha"));
+
+    // Saturday: tomorrow's race.
+    let saturday = Utc.with_ymd_and_hms(2026, 12, 5, 16, 0, 0).unwrap();
+    assert!(r.home(&conn, None, saturday).unwrap().contains("Zajtra o 14:00"));
 }
 
 #[test]

@@ -347,34 +347,53 @@ impl Renderer {
     pub fn home(&self, conn: &Connection, year: Option<i64>, now: DateTime<Utc>) -> Result<String> {
         let year = resolve_year(conn, year, now)?;
         let mut meetings = db::meetings(conn, year)?;
-        let three_days = chrono::Duration::days(3);
+        // State follows the Race session itself, not the weekend: a weekend with only the
+        // practice sessions done is not a race in progress.
         let start_of = |m: &Row| db::text(m, "date_start").and_then(parse_ts).unwrap_or(now);
+        let mut states: Vec<(DateTime<Utc>, &'static str)> = Vec::with_capacity(meetings.len());
+        for m in &meetings {
+            let race = db::race_session(conn, db::int(m, "meeting_key").unwrap_or(0))?;
+            let start = race
+                .as_ref()
+                .and_then(|r| db::text(r, "date_start"))
+                .and_then(parse_ts)
+                .unwrap_or_else(|| start_of(m));
+            let end = race
+                .as_ref()
+                .and_then(|r| db::text(r, "date_end"))
+                .and_then(parse_ts)
+                .unwrap_or(start + chrono::Duration::hours(3));
+            let state = if end < now {
+                "done"
+            } else if start <= now {
+                "running"
+            } else {
+                "upcoming"
+            };
+            states.push((start, state));
+        }
+        let any_running = states.iter().any(|s| s.1 == "running");
+        let next_idx = states.iter().position(|s| s.1 != "done");
+        let header_next = next_idx.map(|i| meetings[i].clone());
+        let today = now.with_timezone(&LOCAL_TZ).date_naive();
 
-        // header: live OR next upcoming; list arrow: strictly upcoming only
-        let header_next = meetings
-            .iter()
-            .find(|m| start_of(m) + three_days > now)
-            .cloned();
-        let next_upcoming_key = meetings
-            .iter()
-            .find(|m| start_of(m) > now)
-            .and_then(|m| db::int(m, "meeting_key"));
-        let any_live = meetings.iter().any(|m| {
-            let s = start_of(m);
-            s <= now && s + three_days >= now
-        });
-
-        for m in meetings.iter_mut() {
-            let start = start_of(m);
-            let end = start + three_days;
-            let is_past = end < now;
-            let is_live = start <= now && end >= now;
+        for (i, m) in meetings.iter_mut().enumerate() {
+            let (race_start, state) = states[i];
             let key = db::int(m, "meeting_key");
-            let is_next = !any_live
-                && !is_past
-                && !is_live
-                && next_upcoming_key.is_some()
-                && key == next_upcoming_key;
+            let is_past = state == "done";
+            let is_live = state == "running";
+            let is_next = !any_running && next_idx == Some(i);
+            let local = race_start.with_timezone(&LOCAL_TZ);
+            let race_when = if is_next {
+                let time = php_date(&local, "H:i");
+                match (local.date_naive() - today).num_days() {
+                    0 => format!("dnes o {time}"),
+                    1 => format!("zajtra o {time}"),
+                    _ => "najbližšie".to_string(),
+                }
+            } else {
+                String::new()
+            };
             let mut winner = Json::Null;
             let mut winner_team = Json::Null;
             let mut winner_cid = Json::Null;
@@ -386,6 +405,8 @@ impl Renderer {
                 winner_team = w.get("team_name").cloned().unwrap_or(Json::Null);
                 winner_cid = w.get("constructor_id").cloned().unwrap_or(Json::Null);
             }
+            m.insert("race_start".into(), Json::from(atom(race_start)));
+            m.insert("race_when".into(), Json::from(race_when));
             m.insert("is_past".into(), Json::Bool(is_past));
             m.insert("is_live".into(), Json::Bool(is_live));
             m.insert("is_next".into(), Json::Bool(is_next));
