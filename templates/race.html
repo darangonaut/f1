@@ -26,9 +26,10 @@
 	</div>
 
 	{% if s.is_future %}
-		{{ m.empty_box(('Štart ' if sess.session_type == 'Race' else 'Začiatok ') ~ s.when ~ '.') }}
+		{{ m.empty_box(('Plánovaný štart ' if sess.session_type == 'Race' else 'Plánovaný začiatok ') ~ s.when ~ '.') }}
 	{% elif s.awaiting %}
-		{{ m.empty_box('Výsledky ešte nie sú dostupné. Stránka sa obnovuje každých 15 minút.') }}
+		{#- Same wording as the home page: the schedule is no proof the session is running. -#}
+		{{ m.empty_box(('Plánovaný štart: ' ~ sess.date_start|date('H:i') ~ ' ' ~ sess.date_start|tz ~ ' · ' if sess.session_type == 'Race' else '') ~ 'Výsledky zatiaľ nie sú dostupné.') }}
 	{% elif not s.positions %}
 		{{ m.empty_box('Výsledky nie sú k dispozícii.') }}
 	{% else %}

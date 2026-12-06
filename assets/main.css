@@ -26,7 +26,6 @@
   --color-ink: #121212;
   --color-muted: #5c5c5c;
   --color-rule: #ededed;
-  --color-live: #e10600;
   --font-sans: "Archivo", "Helvetica Neue", Arial, sans-serif;
 }
 
@@ -66,12 +65,4 @@
   .tbl a:hover { @apply underline; }
 
   .empty { @apply py-4 text-sm text-muted border-b border-rule; }
-}
-
-@layer utilities {
-  @keyframes pulse-live {
-    0%, 100% { opacity: 1 }
-    50% { opacity: 0.4 }
-  }
-  .animate-pulse-live { animation: pulse-live 1.4s infinite }
 }

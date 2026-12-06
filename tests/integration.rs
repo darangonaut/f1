@@ -365,11 +365,14 @@ fn weekend_in_progress_is_not_a_race_in_progress() {
     assert!(!html.contains("Práve prebieha"));
     assert!(html.contains("Víťazstvá tímov v sezóne"));
 
-    // During the race the row says so.
+    // After the planned start: no claim that it is running, only that results are not in.
     let during = Utc.with_ymd_and_hms(2026, 12, 6, 14, 0, 0).unwrap();
     let html = r.home(&conn, None, during).unwrap();
-    assert!(html.contains("pretek beží"));
-    assert!(html.contains("Práve prebieha"));
+    assert!(html.contains("Plánovaný štart: 14:00 SEČ"));
+    assert!(html.contains("Výsledky zatiaľ nie sú dostupné"));
+    assert!(!html.contains("pretek beží") && !html.contains("Práve prebieha"));
+    let race = r.race(&conn, 202623, during).unwrap().unwrap();
+    assert!(race.contains("Plánovaný štart: 14:00 SEČ · Výsledky zatiaľ nie sú dostupné."));
 
     // Saturday: tomorrow's race.
     let saturday = Utc.with_ymd_and_hms(2026, 12, 5, 16, 0, 0).unwrap();
@@ -388,7 +391,7 @@ fn renders_race_standings_driver_constructor_404() {
     assert!(r.race(&conn, 999, now()).unwrap().is_none());
 
     let future = r.race(&conn, 202623, now()).unwrap().unwrap();
-    assert!(future.contains("Štart 6. 12. o 14:00 SEČ."), "start time with the local zone");
+    assert!(future.contains("Plánovaný štart 6. 12. o 14:00 SEČ."), "start time with the local zone");
 
     let st = r.standings(&conn, None, now()).unwrap();
     assert!(st.contains("Poradie 2026"));
@@ -428,7 +431,7 @@ fn standings_say_which_races_they_count() {
     let st = r.standings(&conn, Some(2026), sunday_evening).unwrap();
     assert!(st.contains("Po 22 z 23 pretekov"));
     let race = r.race(&conn, 202623, sunday_evening).unwrap().unwrap();
-    assert!(race.contains("Výsledky ešte nie sú dostupné."));
+    assert!(race.contains("Výsledky zatiaľ nie sú dostupné."));
 
     // Once the finale has results the table is final.
     conn.execute_batch(
