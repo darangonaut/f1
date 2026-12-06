@@ -113,6 +113,10 @@ impl Renderer {
         env.add_filter("team_colour", |v: Value| -> Value {
             Value::from(crate::teams::colour(v.as_str().unwrap_or("")))
         });
+        // Archive sessions (before 2022) only know the day: stored at midnight UTC.
+        env.add_filter("has_time", |v: Value| -> bool {
+            v.as_str().is_some_and(|s| !s.ends_with("T00:00:00+00:00"))
+        });
         env.add_filter("date", |v: Value, fmt: String| -> Value {
             match v.as_str().and_then(|s| local_date(s, &fmt)) {
                 Some(s) => Value::from(s),
