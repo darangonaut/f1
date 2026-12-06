@@ -41,7 +41,7 @@
 			{% set rank = loop.index %}
 			<tr>
 				<td class="{{ 'font-bold' if rank == 1 else 'text-muted' }}">{{ rank }}</td>
-				<td><span class="flex items-center gap-3">{{ m.swatch(d.constructor_id) }}<a href="/driver/{{ d.driver_id }}/{{ year }}" class="{{ 'font-bold' if rank == 1 else 'font-medium' }}">{{ d.full_name|nn(d.driver_id) }}</a></span></td>
+				<td><span class="flex items-baseline gap-3">{{ m.swatch(d.constructor_id) }}<span><a href="/driver/{{ d.driver_id }}/{{ year }}" class="{{ 'font-bold' if rank == 1 else 'font-medium' }}">{{ d.full_name|nn(d.driver_id) }}</a><span class="block sm:hidden text-[13px] text-muted">{{ d.team_name }}</span></span></span></td>
 				<td class="hidden sm:table-cell text-muted">{{ d.team_name }}</td>
 				<td class="num {{ '' if (d.wins or 0) > 0 else 'text-muted' }}">{{ d.wins }}</td>
 				<td class="num {{ '' if (d.podiums or 0) > 0 else 'text-muted' }}">{{ d.podiums }}</td>

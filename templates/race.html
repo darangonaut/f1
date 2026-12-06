@@ -50,9 +50,10 @@
 				<tr>
 					<td class="{{ 'font-bold' if pos == 1 else 'text-muted' }}">{{ pos|nn('—') }}</td>
 					<td>
-						<span class="flex items-center gap-3">
+						<span class="flex items-baseline gap-3">
 							{{ m.swatch(row.driver.constructor_id if row.driver else '') }}
-							<a href="/driver/{{ row.driver_id }}/{{ meeting.year }}" class="{{ 'font-bold' if pos == 1 else 'font-medium' }}">{% if row.driver %}{{ row.driver.full_name }}{% else %}{{ row.driver_id }}{% endif %}</a>
+							<span><a href="/driver/{{ row.driver_id }}/{{ meeting.year }}" class="{{ 'font-bold' if pos == 1 else 'font-medium' }}">{% if row.driver %}{{ row.driver.full_name }}{% else %}{{ row.driver_id }}{% endif %}</a>
+							{%- if row.driver and row.driver.team_name %}<span class="block sm:hidden text-[13px] text-muted">{{ row.driver.team_name }}</span>{% endif %}</span>
 						</span>
 					</td>
 					<td class="hidden sm:table-cell text-muted">{{ row.driver.team_name if row.driver else '' }}</td>

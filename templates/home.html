@@ -52,11 +52,11 @@
 	<section>
 		<div class="flex flex-wrap items-baseline justify-between gap-x-4 mb-3">
 			<h2 class="section-title my-0">Víťazstvá tímov v sezóne</h2>
-			<p class="text-sm text-muted m-0">Políčko otvorí detail pretekov</p>
+			<p class="text-sm text-muted m-0">Políčko otvorí detail pretekov · <a href="#preteky" class="whitespace-nowrap text-ink underline decoration-neutral-300 underline-offset-[3px] hover:decoration-ink">zoznam pretekov</a></p>
 		</div>
 		<div class="strip grid gap-[3px] h-12 sm:h-14" style="grid-template-columns: repeat({{ meetings|length }}, minmax(0, 1fr))">
 			{% for mt in meetings %}
-				{% set label = (mt.location|nn(mt.meeting_name|nn('—'))) ~ (' — ' ~ mt.winner if mt.winner else (' — výsledky zatiaľ nie sú dostupné' if mt.is_live else (' — ' ~ mt.race_when if mt.is_next else ''))) %}
+				{% set label = loop.index ~ '. ' ~ (mt.meeting_name|nn(mt.location|nn('—'))) ~ (' (' ~ mt.location ~ ')' if mt.location and mt.meeting_name else '') ~ (' — ' ~ mt.winner if mt.winner else (' — výsledky zatiaľ nie sú dostupné' if mt.is_live else (' — ' ~ mt.race_when if mt.is_next else ''))) %}
 				{% if mt.winner %}
 					<a href="/race/{{ mt.meeting_key }}" title="{{ label }}" aria-label="{{ label }}" class="block hover:opacity-75" style="background: {{ mt.winner_cid|team_colour }}"></a>
 				{% elif mt.is_live %}
@@ -80,19 +80,24 @@
 	</section>
 {% endif %}
 
-<h2 class="section-title">Preteky</h2>
+<h2 id="preteky" class="section-title scroll-mt-6">Preteky</h2>
 <div>
+	{#- Mobile: the race name gets the whole first line, date and winner go under it.
+	    From sm up the wrapper dissolves (contents) into four columns. -#}
 	{% for mt in meetings %}
-		<a href="/race/{{ mt.meeting_key }}" class="grid grid-cols-[12px_56px_minmax(0,1fr)_auto] items-baseline gap-x-4 py-2.5 border-b border-rule text-[15px] hover:bg-neutral-50 {{ 'text-muted' if not mt.is_past and not mt.is_live and not mt.is_next else '' }}">
-			{% if mt.winner %}{{ m.swatch(mt.winner_cid) }}{% elif mt.is_live %}<span class="swatch border-2 border-ink" aria-hidden="true"></span>{% elif mt.is_next %}<span class="swatch border-2 border-ink" aria-hidden="true"></span>{% else %}<span class="swatch bg-neutral-100" aria-hidden="true"></span>{% endif %}
-			<span class="text-sm text-muted">{{ mt.race_start|date('j. n.') }}</span>
-			<span class="min-w-0 truncate"><span class="font-semibold {{ 'text-ink' if mt.is_past or mt.is_live or mt.is_next else '' }}">{{ mt.location|nn(mt.meeting_name|nn('—')) }}</span><span class="hidden sm:inline text-muted"> {{ mt.meeting_name|nn('') }}</span></span>
-			<span class="text-right whitespace-nowrap">
-				{% if mt.winner %}{{ mt.winner }}
-				{% elif mt.is_live %}<span class="font-semibold">výsledky zatiaľ nie sú</span>
-				{% elif mt.is_next %}<span class="font-semibold">{{ mt.race_when|capitalize }}</span>
-				{% elif mt.is_past %}<span class="text-muted">výsledky zatiaľ nie sú</span>
-				{% endif %}
+		{% set lit = mt.is_past or mt.is_live or mt.is_next %}
+		<a href="/race/{{ mt.meeting_key }}" class="grid grid-cols-[12px_minmax(0,1fr)] sm:grid-cols-[12px_56px_minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 py-2.5 border-b border-rule text-[15px] hover:bg-neutral-50 {{ '' if lit else 'text-muted' }}">
+			{% if mt.winner %}{{ m.swatch(mt.winner_cid) }}{% elif mt.is_live or mt.is_next %}<span class="swatch border-2 border-ink" aria-hidden="true"></span>{% else %}<span class="swatch bg-neutral-100" aria-hidden="true"></span>{% endif %}
+			<span class="min-w-0 truncate col-start-2 row-start-1 sm:col-start-3"><span class="font-semibold {{ 'text-ink' if lit else '' }}">{{ mt.location|nn(mt.meeting_name|nn('—')) }}</span><span class="text-muted"> {{ mt.meeting_name|nn('') }}</span></span>
+			<span class="col-start-2 row-start-2 flex flex-wrap gap-x-2 text-sm sm:contents sm:text-[15px]">
+				<span class="text-muted sm:text-sm sm:col-start-2 sm:row-start-1">{{ mt.race_start|date('j. n.') }}</span>
+				<span class="sm:col-start-4 sm:row-start-1 sm:text-right sm:whitespace-nowrap">
+					{%- if mt.winner %}{{ mt.winner }}
+					{%- elif mt.is_live %}<span class="font-semibold">výsledky zatiaľ nie sú</span>
+					{%- elif mt.is_next %}<span class="font-semibold">{{ mt.race_when|capitalize }}</span>
+					{%- elif mt.is_past %}<span class="text-muted">výsledky zatiaľ nie sú</span>
+					{%- endif %}
+				</span>
 			</span>
 		</a>
 	{% endfor %}
