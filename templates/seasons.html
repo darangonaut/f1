@@ -1,21 +1,15 @@
 {% extends "base.html" %}
 {% block content %}
 
-<a href="/" class="text-sm font-semibold inline-block mb-4 text-f1-red hover:text-black">← Sezóna</a>
-
-<h2 class="text-[13px] font-black uppercase tracking-[0.14em] text-black mt-0 mb-3 flex items-center gap-2.5 pb-1.5 border-b-[3px] border-black">
-	<span class="w-3.5 h-3.5 bg-f1-red inline-block shrink-0"></span>
-	Všetky sezóny
-</h2>
-
-<a href="/champions" class="text-sm font-semibold inline-block mb-4 text-f1-red hover:text-black">Majstri sveta všetkých sezón →</a>
+<h1 class="page-title">Všetky sezóny</h1>
+<p class="mt-4 text-[17px] text-muted">Od roku {{ years|last }}. <a href="/champions" class="text-ink underline">Majstri sveta podľa rokov</a></p>
 
 {% if not years %}
-	<div class="bg-white border-2 border-gray-200 p-4 text-center text-gray-500 text-xs font-bold uppercase tracking-wide">Žiadne dáta.</div>
+	<p class="empty">Žiadne dáta.</p>
 {% else %}
-	<div class="grid grid-cols-3 sm:grid-cols-4 gap-2">
+	<div class="mt-10 grid grid-cols-4 sm:grid-cols-8 gap-x-4">
 		{% for y in years %}
-			<a href="/season/{{ y }}" class="block text-center px-2 py-3 border-2 text-[15px] font-black tabular-nums transition-colors {{ 'bg-f1-red text-white border-f1-red' if y == latest else 'border-black hover:bg-amber-50 hover:text-f1-red' }}">{{ y }}</a>
+			<a href="/season/{{ y }}" class="py-2.5 border-b border-rule text-[15px] hover:bg-neutral-50 {{ 'font-bold' if y == latest else '' }}">{{ y }}</a>
 		{% endfor %}
 	</div>
 {% endif %}

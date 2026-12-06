@@ -6,6 +6,7 @@ pub mod jolpica;
 pub mod render;
 pub mod site;
 pub mod sync;
+pub mod teams;
 pub mod telegram;
 pub mod util;
 

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="sk">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width,initial-scale=1">
-	<meta name="theme-color" content="#e10600">
+	<meta name="theme-color" content="#ffffff">
 	<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 	<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 	<link rel="manifest" href="/site.webmanifest">
@@ -11,40 +11,32 @@
 	<meta name="apple-mobile-web-app-title" content="F1">
 	<title>{% if title %}{{ title }} · {% endif %}F1 · markuska.cz</title>
 
-	<link rel="preconnect" href="https://fonts.bunny.net">
-	<link href="https://fonts.bunny.net/css?family=titillium-web:400,600,700,900&display=swap" rel="stylesheet">
-
 	{{ asset_tags }}
 </head>
-<body class="min-h-screen pb-16">
+<body class="min-h-screen">
 
-<header class="bg-black text-white border-b-[6px] border-f1-red mb-6">
-	<div class="max-w-[860px] mx-auto px-4 py-[18px] flex items-center justify-between gap-4">
-		<a href="/" class="flex items-baseline gap-2.5 text-white hover:text-white/80">
-			<span class="text-[28px] font-black tracking-tighter uppercase">F<span class="text-f1-red">1</span></span>
-			<span class="text-[11px] font-semibold tracking-[0.16em] text-gray-400 uppercase">markuska.cz</span>
-		</a>
-		<nav class="flex items-center gap-4">
-			<a href="/champions" class="text-[11px] font-bold tracking-[0.16em] uppercase border-b-2 border-transparent hover:border-f1-red transition-colors">Majstri</a>
-			<a href="/standings" class="text-[11px] font-bold tracking-[0.16em] uppercase border-b-2 border-transparent hover:border-f1-red transition-colors">Poradie</a>
-			<span class="text-[11px] font-semibold tracking-[0.16em] text-gray-400 uppercase hidden sm:inline">jolpi.ca</span>
-		</nav>
-	</div>
+<div class="max-w-[960px] mx-auto px-5 sm:px-8 pt-10 sm:pt-12 pb-16">
+
+<header class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 mb-12 sm:mb-16">
+	<a href="/" class="display text-[26px] hover:text-muted">F1{% if year %} {{ year }}{% endif %}</a>
+	<nav class="flex gap-6 text-sm text-muted">
+		<a href="/seasons" class="hover:text-ink">Sezóny</a>
+		<a href="/standings{% if year %}/{{ year }}{% endif %}" class="hover:text-ink">Poradie</a>
+		<a href="/champions" class="hover:text-ink">Majstri</a>
+	</nav>
 </header>
 
-<div class="max-w-[860px] mx-auto px-4">
-
+<main>
 {% block content %}{% endblock %}
+</main>
 
-	<footer class="mt-16 pt-[18px] border-t-[3px] border-black text-xs font-semibold text-gray-500 text-center space-y-1">
-		<div>
-			Plaintext F1 stats · Data from <a class="text-f1-red font-bold" href="https://api.jolpi.ca/ergast/" target="_blank">jolpi.ca</a> · Site by <a class="text-f1-red font-bold" href="https://markuska.cz" target="_blank">markuska</a>
-		</div>
+<footer class="mt-20 text-[13px] text-muted space-y-1">
+	<div>Dáta <a class="underline hover:text-ink" href="https://api.jolpi.ca/ergast/" target="_blank" rel="noopener">jolpi.ca</a>, časy v SEČ (Bratislava, Praha) · <a class="underline hover:text-ink" href="https://markuska.cz" target="_blank" rel="noopener">markuska.cz</a></div>
 {% if show_sync %}
-		{#- "Posledná aktualizácia" changes every run, so nginx SSI pulls it in instead of rewriting every page. #}
-		<!--# include virtual="/_sync.html" -->
+	{#- "Posledná aktualizácia" changes every run, so nginx SSI pulls it in instead of rewriting every page. #}
+	<!--# include virtual="/_sync.html" -->
 {% endif %}
-	</footer>
+</footer>
 
 </div>
 </body>

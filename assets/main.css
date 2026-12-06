@@ -2,19 +2,70 @@
 
 @source "../templates/**/*.html";
 
+/* Archivo (variable: width 62–125, weight 400–800), self-hosted so the CSP needs no font CDN. */
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 400 800;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("./fonts/archivo-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 400 800;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("./fonts/archivo-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 @theme {
-  --color-f1-red: #e10600;
-  --color-f1-red-dark: #b00500;
-  --font-display: "Titillium Web", "Helvetica Neue", Arial, sans-serif;
+  --color-ink: #121212;
+  --color-muted: #5c5c5c;
+  --color-rule: #ededed;
+  --color-live: #e10600;
+  --font-sans: "Archivo", "Helvetica Neue", Arial, sans-serif;
 }
 
 @layer base {
   body {
-    font-family: var(--font-display);
+    font-family: var(--font-sans);
     background: #fff;
-    color: #000;
+    color: var(--color-ink);
+    font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
   }
+  a:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 3px; }
+}
+
+/* Condensed display type: page titles and section titles. */
+@utility display {
+  font-stretch: 62%;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 0.95;
+}
+
+@layer components {
+  .page-title { @apply display text-[44px] sm:text-[64px] m-0; }
+  .section-title { @apply display text-[26px] mt-14 mb-3; }
+  .back { @apply inline-block mb-6 text-sm text-muted hover:text-ink; }
+
+  /* Team colour square (colour comes from an inline style). */
+  .swatch { display: inline-block; width: 12px; height: 12px; flex: none; }
+
+  /* Quiet tables: no header bar, hairline rows. */
+  .tbl { @apply w-full border-collapse text-[15px]; }
+  .tbl th { @apply text-left text-xs font-medium text-muted pb-2 px-2 first:pl-0 last:pr-0 border-b border-ink; }
+  .tbl td { @apply py-2.5 px-2 first:pl-0 last:pr-0 border-b border-rule align-baseline; }
+  .tbl tbody tr:hover td { @apply bg-neutral-50; }
+  .tbl .num { @apply text-right; }
+  .tbl a:hover { @apply underline; }
+
+  .empty { @apply py-4 text-sm text-muted border-b border-rule; }
 }
 
 @layer utilities {

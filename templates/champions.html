@@ -2,79 +2,69 @@
 {% import "macros.html" as m %}
 {% block content %}
 
-<a href="/seasons" class="text-sm font-semibold inline-block mb-4 text-f1-red hover:text-black">← Všetky sezóny</a>
+<h1 class="page-title">Majstri sveta</h1>
 
-{{ m.h2('Najviac titulov') }}
-
-{% if top_drivers %}
-	<table class="w-full border-collapse tabular-nums mb-8">
-		<thead>
-			<tr class="bg-black text-white">
-				<th class="text-left text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5">Jazdec</th>
-				<th class="text-left text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5">Roky</th>
-				<th class="text-right text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5 w-[70px]">Tituly</th>
-			</tr>
-		</thead>
-		<tbody>
-		{% for d in top_drivers %}
-			<tr class="border-b-2 border-gray-100 hover:bg-amber-50 {{ 'bg-red-50 font-bold' if loop.index == 1 else '' }}">
-				<td class="px-2 py-2.5 text-[15px] font-semibold"><a href="/driver/{{ d.id }}/{{ d.years|last }}" class="hover:text-f1-red border-0">{{ d.name }}</a></td>
-				<td class="px-2 py-2.5 text-[14px] font-semibold text-gray-500">{{ d.years|join(", ") }}</td>
-				<td class="px-2 py-2.5 text-right text-[18px] font-black">{{ d.titles }}</td>
-			</tr>
-		{% endfor %}
-		</tbody>
-	</table>
+{% if top_drivers or top_constructors %}
+<div class="grid sm:grid-cols-2 gap-x-12">
+	{% if top_drivers %}
+	<section>
+		<h2 class="section-title">Najviac titulov · jazdci</h2>
+		<table class="tbl">
+			<tbody>
+			{% for d in top_drivers %}
+				<tr>
+					<td><a href="/driver/{{ d.id }}/{{ d.years|last }}" class="font-medium">{{ d.name }}</a><div class="text-[13px] text-muted mt-0.5">{{ d.years|join(", ") }}</div></td>
+					<td class="num display text-[26px]">{{ d.titles }}</td>
+				</tr>
+			{% endfor %}
+			</tbody>
+		</table>
+	</section>
+	{% endif %}
+	{% if top_constructors %}
+	<section>
+		<h2 class="section-title">Najviac titulov · tímy</h2>
+		<table class="tbl">
+			<tbody>
+			{% for c in top_constructors %}
+				<tr>
+					<td><span class="flex items-center gap-3">{{ m.swatch(c.id) }}<a href="/constructor/{{ c.id }}/{{ c.years|last }}" class="font-medium">{{ c.name }}</a></span><div class="text-[13px] text-muted mt-0.5 pl-[24px]">{{ c.years|join(", ") }}</div></td>
+					<td class="num display text-[26px]">{{ c.titles }}</td>
+				</tr>
+			{% endfor %}
+			</tbody>
+		</table>
+	</section>
+	{% endif %}
+</div>
 {% endif %}
 
-{% if top_constructors %}
-	<table class="w-full border-collapse tabular-nums mb-8">
-		<thead>
-			<tr class="bg-black text-white">
-				<th class="text-left text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5">Konštruktér</th>
-				<th class="text-left text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5">Roky</th>
-				<th class="text-right text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5 w-[70px]">Tituly</th>
-			</tr>
-		</thead>
-		<tbody>
-		{% for c in top_constructors %}
-			<tr class="border-b-2 border-gray-100 hover:bg-amber-50 {{ 'bg-red-50 font-bold' if loop.index == 1 else '' }}">
-				<td class="px-2 py-2.5 text-[15px] font-semibold"><a href="/constructor/{{ c.id }}/{{ c.years|last }}" class="hover:text-f1-red border-0">{{ c.name }}</a></td>
-				<td class="px-2 py-2.5 text-[14px] font-semibold text-gray-500">{{ c.years|join(", ") }}</td>
-				<td class="px-2 py-2.5 text-right text-[18px] font-black">{{ c.titles }}</td>
-			</tr>
-		{% endfor %}
-		</tbody>
-	</table>
-{% endif %}
-
-{{ m.h2('Majstri sveta podľa rokov') }}
-
+<h2 class="section-title">Podľa rokov</h2>
 {% if not champions %}
 	{{ m.empty_box('Žiadne dáta.') }}
 {% else %}
-	<table class="w-full border-collapse tabular-nums">
+	<table class="tbl">
 		<thead>
-			<tr class="bg-black text-white">
-				<th class="text-left text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5 w-[50px]">Rok</th>
-				<th class="text-left text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5">Majster sveta</th>
-				<th class="text-right text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5 w-[50px]">V</th>
-				<th class="text-right text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5 w-[70px]">Body</th>
-				<th class="text-left text-[11px] uppercase tracking-[0.1em] font-black px-2 py-2.5">Konštruktéri</th>
+			<tr>
+				<th class="w-14">Rok</th>
+				<th>Majster sveta</th>
+				<th class="num w-14">Výhry</th>
+				<th class="num w-16">Body</th>
+				<th class="hidden sm:table-cell pl-6">Pohár konštruktérov</th>
 			</tr>
 		</thead>
 		<tbody>
 		{% for c in champions %}
-			<tr class="border-b-2 border-gray-100 hover:bg-amber-50">
-				<td class="px-2 py-2.5 font-black text-[15px]"><a href="/season/{{ c.year }}" class="hover:text-f1-red border-0">{{ c.year }}</a></td>
-				<td class="px-2 py-2.5 text-[15px] font-semibold">
-					<a href="/driver/{{ c.driver_id }}/{{ c.year }}" class="hover:text-f1-red border-0">{{ c.full_name|nn(c.driver_id) }}</a>
-					{% if c.team_name %}<span class="text-[14px] font-semibold text-gray-500"> · {{ c.team_name }}</span>{% endif %}
+			<tr>
+				<td><a href="/season/{{ c.year }}" class="text-muted hover:text-ink">{{ c.year }}</a></td>
+				<td>
+					<a href="/driver/{{ c.driver_id }}/{{ c.year }}" class="font-medium">{{ c.full_name|nn(c.driver_id) }}</a>
+					{% if c.team_name %}<span class="text-muted"> · {{ c.team_name }}</span>{% endif %}
 				</td>
-				<td class="px-2 py-2.5 text-right text-[14px] font-semibold {{ 'text-f1-red' if (c.wins or 0) > 0 else 'text-gray-300' }}">{{ c.wins }}</td>
-				<td class="px-2 py-2.5 text-right text-[18px] font-black">{{ c.total_points|num0 }}</td>
-				<td class="px-2 py-2.5 text-[14px] font-semibold text-gray-500">
-					{% if c.constructor_id %}<a href="/constructor/{{ c.constructor_id }}/{{ c.year }}" class="hover:text-f1-red border-0">{{ c.constructor_name }}</a>{% else %}—{% endif %}
+				<td class="num">{{ c.wins }}</td>
+				<td class="num font-semibold">{{ c.total_points|num0 }}</td>
+				<td class="hidden sm:table-cell pl-6">
+					{% if c.constructor_id %}<span class="flex items-center gap-3">{{ m.swatch(c.constructor_id) }}<a href="/constructor/{{ c.constructor_id }}/{{ c.year }}">{{ c.constructor_name }}</a></span>{% else %}<span class="text-muted">—</span>{% endif %}
 				</td>
 			</tr>
 		{% endfor %}

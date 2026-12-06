@@ -148,7 +148,7 @@ pub fn meeting(conn: &Connection, meeting_key: i64) -> Result<Option<Row>> {
 pub fn session_results(conn: &Connection, session_key: i64, year: i64) -> Result<Vec<Row>> {
     let rows = query(
         conn,
-        "SELECT sr.*, d.full_name, d.team_name, d.team_colour, d.country_code
+        "SELECT sr.*, d.full_name, d.team_name, d.team_colour, d.country_code, d.constructor_id
          FROM session_results sr
          LEFT JOIN drivers d ON d.driver_id = sr.driver_id AND d.year = ?1
          WHERE sr.session_key = ?2
@@ -164,7 +164,7 @@ pub fn session_results(conn: &Connection, session_key: i64, year: i64) -> Result
                 .is_some_and(|s| !s.is_empty());
             let driver = if has_driver {
                 let mut d = Map::new();
-                for k in ["full_name", "team_name", "team_colour", "country_code"] {
+                for k in ["full_name", "team_name", "team_colour", "country_code", "constructor_id"] {
                     d.insert(k.into(), r.get(k).cloned().unwrap_or(Value::Null));
                 }
                 Value::Object(d)
@@ -181,7 +181,7 @@ pub fn session_results(conn: &Connection, session_key: i64, year: i64) -> Result
 pub fn meeting_winner(conn: &Connection, meeting_key: i64, year: i64) -> Result<Option<Row>> {
     query_one(
         conn,
-        "SELECT sr.*, d.full_name, d.team_name
+        "SELECT sr.*, d.full_name, d.team_name, d.constructor_id
          FROM session_results sr
          JOIN sessions s ON s.session_key = sr.session_key
          LEFT JOIN drivers d ON d.driver_id = sr.driver_id AND d.year = ?1
@@ -203,7 +203,7 @@ pub fn driver_standings(conn: &Connection, year: i64) -> Result<Vec<Row>> {
         conn,
         &format!(
             "SELECT ds.driver_id, ds.position, ds.points AS total_points, ds.wins,
-                    d.full_name, d.team_name, d.driver_number,
+                    d.full_name, d.team_name, d.driver_number, d.constructor_id,
                     {PODIUMS_DRIVER} AS podiums
              FROM driver_standings ds
              LEFT JOIN drivers d ON d.driver_id = ds.driver_id AND d.year = ds.year

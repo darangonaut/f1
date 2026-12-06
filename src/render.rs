@@ -110,6 +110,9 @@ impl Renderer {
                 v
             }
         });
+        env.add_filter("team_colour", |v: Value| -> Value {
+            Value::from(crate::teams::colour(v.as_str().unwrap_or("")))
+        });
         env.add_filter("date", |v: Value, fmt: String| -> Value {
             match v.as_str().and_then(|s| local_date(s, &fmt)) {
                 Some(s) => Value::from(s),
@@ -144,7 +147,7 @@ impl Renderer {
     }
 
     pub fn not_found(&self) -> Result<String> {
-        self.render("404.html", Some("Page Not Found"), false, json!({}))
+        self.render("404.html", Some("Stránka neexistuje"), false, json!({}))
     }
 
     /// Footer fragment pulled into every page by nginx SSI.
@@ -373,17 +376,40 @@ impl Renderer {
                 && next_upcoming_key.is_some()
                 && key == next_upcoming_key;
             let mut winner = Json::Null;
+            let mut winner_team = Json::Null;
+            let mut winner_cid = Json::Null;
             if is_past
                 && let Some(w) = db::meeting_winner(conn, key.unwrap_or(0), year)?
                 && let Some(name) = db::text(&w, "full_name").filter(|s| !s.is_empty())
             {
                 winner = Json::from(name);
+                winner_team = w.get("team_name").cloned().unwrap_or(Json::Null);
+                winner_cid = w.get("constructor_id").cloned().unwrap_or(Json::Null);
             }
             m.insert("is_past".into(), Json::Bool(is_past));
             m.insert("is_live".into(), Json::Bool(is_live));
             m.insert("is_next".into(), Json::Bool(is_next));
             m.insert("winner".into(), winner);
+            m.insert("winner_team".into(), winner_team);
+            m.insert("winner_cid".into(), winner_cid);
         }
+
+        // Wins per team for the season strip legend, most wins first.
+        let mut team_wins: Vec<(String, String, i64)> = Vec::new();
+        for m in &meetings {
+            let (Some(team), Some(cid)) = (db::text(m, "winner_team"), db::text(m, "winner_cid")) else {
+                continue;
+            };
+            match team_wins.iter_mut().find(|t| t.0 == team) {
+                Some(t) => t.2 += 1,
+                None => team_wins.push((team.to_string(), cid.to_string(), 1)),
+            }
+        }
+        team_wins.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+        let team_wins: Vec<Json> = team_wins
+            .into_iter()
+            .map(|(name, cid, wins)| json!({"name": name, "constructor_id": cid, "wins": wins}))
+            .collect();
 
         // Season over → World Champion; in progress → most recent race winner.
         let mut champion = Json::Null;
@@ -444,6 +470,7 @@ impl Renderer {
         ctx.insert("last_results".into(), last_results);
         ctx.insert("champion".into(), champion);
         ctx.insert("constructor_champion".into(), constructor_champion);
+        ctx.insert("team_wins".into(), Json::Array(team_wins));
         ctx.insert("meetings".into(), rows(meetings));
         self.render("home.html", None, true, Json::Object(ctx))
     }

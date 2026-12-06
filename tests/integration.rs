@@ -250,14 +250,17 @@ fn sync_stores_sessions_in_utc_atom() {
 fn renders_home_with_next_event_and_last_winner() {
     let (conn, _) = synced_db();
     let html = renderer().home(&conn, None, now()).unwrap();
-    assert!(html.contains("Najbližšie podujatie"));
+    assert!(html.contains(r#"<h1 class="page-title"><a href="/race/202623""#), "next event is the headline");
     assert!(html.contains("Abu Dhabi Grand Prix"));
-    assert!(html.contains("Posledný víťaz"));
     assert!(html.contains("Andrea Kimi Antonelli"));
+    // Season strip: past races coloured by the winner's team, legend counts wins per team.
+    assert!(html.contains("background: #00A19C"), "Mercedes colour in the strip");
+    assert!(html.contains(r#"<span class="font-semibold">Mercedes</span>"#), "legend");
+    assert!(html.contains("border-dashed"), "next race cell");
     assert!(html.contains(r#"<script src="/assets/main-abc.js" type="module" crossorigin></script><link rel="stylesheet" href="/assets/main-def.css" crossorigin>"#));
     assert!(html.contains(r#"<!--# include virtual="/_sync.html" -->"#));
     // Session times are shown in Europe/Bratislava (CET in December): FP1 09:30 UTC → 10:30.
-    assert!(html.contains("4. 12. · 10:30"), "FP1 local time");
+    assert!(html.contains("Tréning 1 4. 12. 10:30"), "FP1 local time");
     assert!(html.contains("o 4 dni"), "countdown");
     assert!(html.contains("data-countdown=\"2026-12-06T13:00:00+00:00\""));
 }
@@ -267,16 +270,17 @@ fn renders_race_standings_driver_constructor_404() {
     let (conn, _) = synced_db();
     let r = renderer();
     let race = r.race(&conn, 202622, now()).unwrap().unwrap();
-    assert!(race.contains("Pretek · Race"));
-    assert!(race.contains(r#"<a href="/driver/antonelli/2026" class="hover:text-f1-red border-0">Andrea Kimi Antonelli</a>"#));
+    assert!(race.contains(r#"<h2 class="display text-[26px] m-0">Pretek</h2>"#));
+    assert!(race.contains(r#"<a href="/driver/antonelli/2026" class="font-bold">Andrea Kimi Antonelli</a>"#));
+    assert!(race.contains(r#"style="background: #00A19C""#), "team swatch");
     assert!(race.contains("DNF"));
     assert!(r.race(&conn, 999, now()).unwrap().is_none());
 
     let future = r.race(&conn, 202623, now()).unwrap().unwrap();
-    assert!(future.contains("Ešte sa nekonalo"));
+    assert!(future.contains("Ešte sa nejazdilo."));
 
     let st = r.standings(&conn, None, now()).unwrap();
-    assert!(st.contains("Poradie jazdcov · 2026"));
+    assert!(st.contains("Poradie 2026"));
     assert!(st.contains("/constructor/mercedes/2026"));
 
     let d = r.driver(&conn, "antonelli", None, now()).unwrap().unwrap();
@@ -287,10 +291,10 @@ fn renders_race_standings_driver_constructor_404() {
         .constructor(&conn, "mercedes", Some(2026), now())
         .unwrap()
         .unwrap();
-    assert!(c.contains("Pohár") || c.contains("Jazdci · 2026"));
+    assert!(c.contains("Mercedes") && c.contains("Jazdci"));
 
     let nf = r.not_found().unwrap();
-    assert!(nf.contains("<title>Page Not Found · F1 · markuska.cz</title>"));
+    assert!(nf.contains("<title>Stránka neexistuje · F1 · markuska.cz</title>"));
     assert!(!nf.contains("_sync.html"));
 }
 
