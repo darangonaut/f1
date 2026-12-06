@@ -1,7 +1,7 @@
 //! Page rendering: MiniJinja environment + the presenter logic of the old Nette app.
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Offset, Utc};
 use minijinja::value::{Serde, Value};
 use minijinja::{AutoEscape, Environment, Error, Output, State};
 use rusqlite::Connection;
@@ -116,6 +116,13 @@ impl Renderer {
         // Archive sessions (before 2022) only know the day: stored at midnight UTC.
         env.add_filter("has_time", |v: Value| -> bool {
             v.as_str().is_some_and(|s| !s.ends_with("T00:00:00+00:00"))
+        });
+        // "SEČ" / "SELČ": the local zone named right next to a start time.
+        env.add_filter("tz", |v: Value| -> Value {
+            match v.as_str().and_then(parse_ts) {
+                Some(dt) => Value::from(tz_abbr(dt)),
+                None => Value::from(""),
+            }
         });
         env.add_filter("date", |v: Value, fmt: String| -> Value {
             match v.as_str().and_then(|s| local_date(s, &fmt)) {
@@ -236,6 +243,7 @@ impl Renderer {
         let year = resolve_year(conn, year, now)?;
         let mut ctx = year_nav_ctx(conn, year)?;
         ctx.insert("drivers".into(), rows(db::driver_standings(conn, year)?));
+        ctx.insert("status".into(), standings_status(conn, year, now)?);
         ctx.insert(
             "constructors".into(),
             rows(db::constructor_standings(conn, year)?),
@@ -255,14 +263,28 @@ impl Renderer {
         let year = db::int(&meeting, "year").unwrap_or(0);
         let mut sessions = Vec::new();
         for s in db::sessions(conn, meeting_key)? {
+            let start = db::text(&s, "date_start").and_then(parse_ts);
             let end = db::text(&s, "date_end").and_then(parse_ts);
-            let is_future = end.is_none_or(|e| e > now);
+            let is_future = start.is_none_or(|t| t > now);
             let positions = if is_future {
                 Vec::new()
             } else {
                 db::session_results(conn, db::int(&s, "session_key").unwrap_or(0), year)?
             };
-            sessions.push(json!({"session": s, "positions": positions, "is_future": is_future}));
+            // Started but nothing published yet: within a few days results are on their way,
+            // later the source simply has none. No "in progress" claim from the clock alone.
+            // Jolpica publishes only these; practice classifications never arrive.
+            let published = matches!(
+                db::text(&s, "session_name"),
+                Some("Race" | "Sprint" | "Qualifying")
+            );
+            let awaiting = published
+                && !is_future
+                && positions.is_empty()
+                && end.or(start).is_some_and(|e| now - e < chrono::Duration::days(3));
+            let when = start.map(|t| when_text(t, now)).unwrap_or_default();
+            sessions.push(json!({"session": s, "positions": positions, "is_future": is_future,
+                "awaiting": awaiting, "when": when}));
         }
         self.render(
             "race.html",
@@ -285,7 +307,9 @@ impl Renderer {
             return Ok(None);
         };
         let st = db::driver_season_stats(conn, id, year)?;
+        let nav = year_nav_of(db::driver_seasons(conn, id)?, year);
         let ctx = json!({
+            "nav": nav,
             "year": year,
             "driver": driver,
             "stats": {
@@ -340,7 +364,9 @@ impl Renderer {
                 ds.push(Json::Object(r));
             }
         }
+        let nav = year_nav_of(db::constructor_seasons(conn, id)?, year);
         let ctx = json!({
+            "nav": nav,
             "year": year,
             "constructor": constructor,
             "drivers": db::constructor_drivers(conn, id, year)?,
@@ -502,6 +528,58 @@ impl Renderer {
     }
 }
 
+fn tz_abbr(dt: DateTime<Utc>) -> &'static str {
+    if dt.with_timezone(&LOCAL_TZ).offset().fix().local_minus_utc() >= 7200 {
+        "SELČ"
+    } else {
+        "SEČ"
+    }
+}
+
+/// "dnes o 14:00 SEČ", "zajtra o 14:00 SEČ", "7. 12. o 14:00 SEČ".
+fn when_text(start: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let local = start.with_timezone(&LOCAL_TZ);
+    let time = format!("{} {}", php_date(&local, "H:i"), tz_abbr(start));
+    match (local.date_naive() - now.with_timezone(&LOCAL_TZ).date_naive()).num_days() {
+        0 => format!("dnes o {time}"),
+        1 => format!("zajtra o {time}"),
+        _ => format!("{} o {time}", php_date(&local, "j. n.")),
+    }
+}
+
+/// After which race the official standings hold: the round Jolpica's table counts up to
+/// (stored by the sync), or for seasons synced before that, the rounds with race results.
+/// `pending` lists races that have started but are not in the table yet.
+fn standings_status(conn: &Connection, year: i64, now: DateTime<Utc>) -> Result<Json> {
+    let meetings = db::meetings(conn, year)?;
+    let mut with_results = 0usize;
+    let mut starts = Vec::with_capacity(meetings.len());
+    for m in &meetings {
+        let key = db::int(m, "meeting_key").unwrap_or(0);
+        let race = db::race_session(conn, key)?;
+        starts.push(race.as_ref().and_then(|r| db::text(r, "date_start")).and_then(parse_ts));
+        if db::meeting_winner(conn, key, year)?.is_some() {
+            with_results += 1;
+        }
+    }
+    let counted = match db::get_state(conn, &format!("standings_round:{year}"))? {
+        Some(r) => r.parse::<usize>().unwrap_or(with_results),
+        None => with_results,
+    }
+    .min(meetings.len());
+    let last = counted.checked_sub(1).map(|i| {
+        json!({"meeting_name": meetings[i].get("meeting_name"), "race_start": starts[i].map(atom)})
+    });
+    let pending: Vec<Json> = meetings
+        .iter()
+        .zip(&starts)
+        .skip(counted)
+        .filter(|(_, s)| s.is_some_and(|s| s <= now))
+        .map(|(m, _)| json!({"meeting_name": m.get("meeting_name"), "meeting_key": m.get("meeting_key")}))
+        .collect();
+    Ok(json!({"counted": counted, "total": meetings.len(), "last": last, "pending": pending}))
+}
+
 fn rows(r: Vec<Row>) -> Json {
     Json::Array(r.into_iter().map(Json::Object).collect())
 }
@@ -518,7 +596,11 @@ fn resolve_year(conn: &Connection, year: Option<i64>, now: DateTime<Utc>) -> Res
 }
 
 fn year_nav_ctx(conn: &Connection, year: i64) -> Result<Map<String, Json>> {
-    let years = db::available_years(conn)?;
+    Ok(year_nav_of(db::available_years(conn)?, year))
+}
+
+/// `years`/`prev_year`/`next_year` for the year switcher over a given list (newest first).
+fn year_nav_of(years: Vec<i64>, year: i64) -> Map<String, Json> {
     let idx = years.iter().position(|&y| y == year);
     let next_year = idx.filter(|&i| i > 0).map(|i| years[i - 1]);
     let prev_year = idx.and_then(|i| years.get(i + 1).copied());
@@ -527,7 +609,7 @@ fn year_nav_ctx(conn: &Connection, year: i64) -> Result<Map<String, Json>> {
     m.insert("years".into(), json!(years));
     m.insert("next_year".into(), json!(next_year));
     m.insert("prev_year".into(), json!(prev_year));
-    Ok(m)
+    m
 }
 
 /// Build the `<script>`/`<link>` tags for the `main.js` Vite entry exactly like Nette's `{asset}`.

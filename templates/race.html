@@ -20,13 +20,15 @@
 	{% set sess = s.session %}
 	<div class="flex flex-wrap items-baseline justify-between gap-x-4 mt-14 mb-3">
 		<h2 class="display text-[26px] m-0">{{ session_names[sess.session_name]|default(sess.session_name) }}</h2>
-		{% if sess.date_start|has_time %}<span class="text-sm text-muted">{{ sess.date_start|date('j. n. H:i') }}</span>
+		{% if sess.date_start|has_time %}<span class="text-sm text-muted">{{ sess.date_start|date('j. n. H:i') }} {{ sess.date_start|tz }}</span>
 		{#- No time: archive day only. date_end == date_start: the day is unknown too (F1DB import). -#}
 		{% elif sess.date_end != sess.date_start %}<span class="text-sm text-muted">{{ sess.date_start|date('j. n.') }}</span>{% endif %}
 	</div>
 
 	{% if s.is_future %}
-		{{ m.empty_box('Ešte sa nejazdilo.') }}
+		{{ m.empty_box(('Štart ' if sess.session_type == 'Race' else 'Začiatok ') ~ s.when ~ '.') }}
+	{% elif s.awaiting %}
+		{{ m.empty_box('Výsledky ešte nie sú dostupné. Stránka sa obnovuje každých 15 minút.') }}
 	{% elif not s.positions %}
 		{{ m.empty_box('Výsledky nie sú k dispozícii.') }}
 	{% else %}

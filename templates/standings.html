@@ -5,6 +5,16 @@
 {{ m.year_nav(years, year, prev_year, next_year, "/standings/") }}
 
 <h1 class="page-title">Poradie {{ year }}</h1>
+{% if status.counted %}
+	{#- Which races the table already holds: right after a race the result can still be missing. -#}
+	<p class="mt-4 text-[17px]">
+		{% if status.counted >= status.total %}Konečné poradie po {{ status.total }} pretekoch{% else %}Po {{ status.counted }} z {{ status.total }} pretekov{% endif %}
+		{%- if status.last %}<span class="text-muted"> · naposledy {{ status.last.meeting_name }}{% if status.last.race_start %}, {{ status.last.race_start|date('j. n.') }}{% endif %}</span>{% endif %}
+	</p>
+{% endif %}
+{% for p in status.pending %}
+	<p class="mt-1 text-[15px] text-muted"><a href="/race/{{ p.meeting_key }}" class="text-ink hover:underline">{{ p.meeting_name }}</a> ešte nie je započítaná, poradie sa doplní po zverejnení výsledkov.</p>
+{% endfor %}
 
 <h2 class="section-title">Jazdci</h2>
 {% if not drivers %}

@@ -102,6 +102,12 @@ pub fn plan(conn: &Connection, year: Option<i64>) -> Result<Vec<Page>> {
         if !safe_id(&id) {
             continue;
         }
+        // Every season page of a driver lists their seasons: a new one changes them all.
+        if year.is_some() {
+            for other in db::driver_seasons(conn, &id)? {
+                pages.push(Page::Driver(id.clone(), Some(other)));
+            }
+        }
         if Some(y) == latest {
             pages.push(Page::Driver(id.clone(), None));
         }
@@ -110,6 +116,11 @@ pub fn plan(conn: &Connection, year: Option<i64>) -> Result<Vec<Page>> {
     for (id, y) in db::constructor_years(conn, year)? {
         if !safe_id(&id) {
             continue;
+        }
+        if year.is_some() {
+            for other in db::constructor_seasons(conn, &id)? {
+                pages.push(Page::Constructor(id.clone(), Some(other)));
+            }
         }
         if Some(y) == latest {
             pages.push(Page::Constructor(id.clone(), None));

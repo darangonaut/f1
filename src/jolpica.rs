@@ -170,6 +170,13 @@ pub fn parse_driver_standings(data: &Value) -> Vec<DriverStanding> {
     parse_list(&data["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"])
 }
 
+/// The round the standings list counts up to (`StandingsLists[0].round`).
+pub fn parse_standings_round(data: &Value) -> Option<i64> {
+    data["MRData"]["StandingsTable"]["StandingsLists"][0]["round"]
+        .as_str()
+        .and_then(|r| r.parse().ok())
+}
+
 pub fn parse_constructor_standings(data: &Value) -> Vec<ConstructorStanding> {
     parse_list(&data["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"])
 }
@@ -183,12 +190,17 @@ pub trait Api {
     fn qualifying_results(&mut self, year: i32, round: i64) -> Vec<ResultRow>;
     fn driver_standings(&mut self, year: i32) -> Vec<DriverStanding>;
     fn constructor_standings(&mut self, year: i32) -> Vec<ConstructorStanding>;
+    /// Round of the last `driver_standings` answer: after which race the table holds.
+    fn standings_round(&self) -> Option<i64> {
+        None
+    }
 }
 
 pub struct Jolpica {
     http: reqwest::blocking::Client,
     last_request: Option<Instant>,
     pub requests: u32,
+    standings_round: Option<i64>,
 }
 
 impl Jolpica {
@@ -201,6 +213,7 @@ impl Jolpica {
             http,
             last_request: None,
             requests: 0,
+            standings_round: None,
         })
     }
 
@@ -279,9 +292,14 @@ impl Api for Jolpica {
         )
     }
     fn driver_standings(&mut self, year: i32) -> Vec<DriverStanding> {
-        parse_driver_standings(&self.get(&format!("{year}/driverStandings")))
+        let data = self.get(&format!("{year}/driverStandings"));
+        self.standings_round = parse_standings_round(&data);
+        parse_driver_standings(&data)
     }
     fn constructor_standings(&mut self, year: i32) -> Vec<ConstructorStanding> {
         parse_constructor_standings(&self.get(&format!("{year}/constructorStandings")))
+    }
+    fn standings_round(&self) -> Option<i64> {
+        self.standings_round
     }
 }

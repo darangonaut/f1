@@ -430,6 +430,27 @@ pub fn driver_years(conn: &Connection, year: Option<i64>) -> Result<Vec<(String,
     Ok(v)
 }
 
+/// Seasons a driver has a page for, newest first.
+pub fn driver_seasons(conn: &Connection, driver_id: &str) -> Result<Vec<i64>> {
+    let mut stmt =
+        conn.prepare_cached("SELECT year FROM drivers WHERE driver_id = ? ORDER BY year DESC")?;
+    let v = stmt
+        .query_map([driver_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    Ok(v)
+}
+
+/// Seasons a constructor has a page for (it is in that year's standings), newest first.
+pub fn constructor_seasons(conn: &Connection, constructor_id: &str) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT year FROM constructor_standings WHERE constructor_id = ? ORDER BY year DESC",
+    )?;
+    let v = stmt
+        .query_map([constructor_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    Ok(v)
+}
+
 pub fn constructor_years(conn: &Connection, year: Option<i64>) -> Result<Vec<(String, i64)>> {
     let mut stmt = conn.prepare_cached(
         "SELECT constructor_id, year FROM constructor_standings WHERE ?1 IS NULL OR year = ?1 ORDER BY year, constructor_id",

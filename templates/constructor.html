@@ -2,6 +2,8 @@
 {% import "macros.html" as m %}
 {% block content %}
 
+{{ m.year_nav(nav.years, year, nav.prev_year, nav.next_year, "/constructor/" ~ constructor.constructor_id ~ "/") }}
+
 <a href="/standings/{{ year }}" class="back">← Poradie {{ year }}</a>
 
 <h1 class="page-title flex items-center gap-4"><span class="swatch !w-[0.5em] !h-[0.5em]" style="background: {{ constructor.constructor_id|team_colour }}" aria-hidden="true"></span>{{ constructor.team_name }}</h1>

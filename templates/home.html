@@ -18,7 +18,7 @@
 		{% if next_schedule and next_schedule.countdown and next_schedule.countdown.live %}
 			<span class="text-live font-semibold animate-pulse-live">● Práve prebieha</span>
 		{% elif race %}
-			Pretek {{ race.date_start|date('j. n.') }} o {{ race.date_start|date('H:i') }}{% if next_schedule.countdown %}, <span class="font-semibold" data-countdown="{{ next_schedule.countdown.target }}">{{ next_schedule.countdown.text }}</span>{% endif %}
+			Štart {{ race.date_start|date('j. n.') }} o {{ race.date_start|date('H:i') }} {{ race.date_start|tz }}{% if next_schedule.countdown %}, <span class="font-semibold" data-countdown="{{ next_schedule.countdown.target }}">{{ next_schedule.countdown.text }}</span>{% endif %}
 		{% else %}
 			Víkend začína {{ next.date_start|date('j. n. Y') }}
 		{% endif %}

@@ -55,6 +55,9 @@ impl Api for FakeApi {
     fn constructor_standings(&mut self, _year: i32) -> Vec<ConstructorStanding> {
         jolpica::parse_constructor_standings(&fixture("constructor_standings_2026.json"))
     }
+    fn standings_round(&self) -> Option<i64> {
+        jolpica::parse_standings_round(&fixture("driver_standings_2026.json"))
+    }
 }
 
 #[derive(Default)]
@@ -297,7 +300,7 @@ fn unknown_pole_count_is_a_dash_not_zero() {
     let r = renderer();
     // Fixture: round 22 has race and qualifying results → poles are known.
     let d = r.driver(&conn, "russell", Some(2026), now()).unwrap().unwrap();
-    assert!(!d.contains("Pole neuvádzame"));
+    assert!(!d.contains("neuvádzame"));
     // Without the qualifying classification the count is unknown, not 0.
     conn.execute(
         "DELETE FROM session_results WHERE session_key IN (SELECT session_key FROM sessions WHERE session_name = 'Qualifying')",
@@ -305,8 +308,9 @@ fn unknown_pole_count_is_a_dash_not_zero() {
     )
     .unwrap();
     let d = r.driver(&conn, "russell", Some(2026), now()).unwrap().unwrap();
-    assert!(d.contains("Pole neuvádzame: archív nemá výsledky kvalifikácií pre sezónu 2026"));
-    assert!(d.contains(r#"<dt class="text-[13px] text-muted">Pole</dt>"#));
+    assert!(d.contains("Prvé miesta v kvalifikácii neuvádzame: archív nemá výsledky kvalifikácií pre sezónu 2026"));
+    // Counted from the classification, so not called "pole" (grid penalties move the official one).
+    assert!(d.contains(r#"<dt class="text-[13px] text-muted">1. v kvalifikácii</dt>"#));
     assert!(d.contains(r#"<dd class="display text-[40px] m-0">—</dd>"#));
 }
 
@@ -384,7 +388,7 @@ fn renders_race_standings_driver_constructor_404() {
     assert!(r.race(&conn, 999, now()).unwrap().is_none());
 
     let future = r.race(&conn, 202623, now()).unwrap().unwrap();
-    assert!(future.contains("Ešte sa nejazdilo."));
+    assert!(future.contains("Štart 6. 12. o 14:00 SEČ."), "start time with the local zone");
 
     let st = r.standings(&conn, None, now()).unwrap();
     assert!(st.contains("Poradie 2026"));
@@ -403,6 +407,51 @@ fn renders_race_standings_driver_constructor_404() {
     let nf = r.not_found().unwrap();
     assert!(nf.contains("<title>Stránka neexistuje · F1 · markuska.cz</title>"));
     assert!(!nf.contains("_sync.html"));
+}
+
+#[test]
+fn standings_say_which_races_they_count() {
+    let (conn, _) = synced_db();
+    let r = renderer();
+    // Fixture standings are after round 22 of 23.
+    let st = r.standings(&conn, Some(2026), now()).unwrap();
+    assert!(st.contains("Po 22 z 23 pretekov"), "{st}");
+    assert!(st.contains("naposledy Qatar Grand Prix, 29. 11."));
+    assert!(!st.contains("ešte nie je započítaná"));
+
+    // The finale has started, the table still holds round 22: say so instead of guessing.
+    let sunday_evening = Utc.with_ymd_and_hms(2026, 12, 6, 16, 0, 0).unwrap();
+    let st = r.standings(&conn, Some(2026), sunday_evening).unwrap();
+    assert!(st.contains("Abu Dhabi Grand Prix</a> ešte nie je započítaná"));
+    let race = r.race(&conn, 202623, sunday_evening).unwrap().unwrap();
+    assert!(race.contains("Výsledky ešte nie sú dostupné."));
+
+    // Once the table counts every race it is final.
+    db::set_state(&conn, "standings_round:2026", "23").unwrap();
+    let st = r.standings(&conn, Some(2026), sunday_evening).unwrap();
+    assert!(st.contains("Konečné poradie po 23 pretekoch"));
+    assert!(!st.contains("ešte nie je započítaná"));
+}
+
+#[test]
+fn driver_and_team_pages_switch_seasons() {
+    let (conn, _) = synced_db();
+    conn.execute_batch(
+        "INSERT INTO drivers (driver_id, year, full_name, constructor_id, team_name, fetched_at)
+             VALUES ('russell', 2024, 'George Russell', 'mercedes', 'Mercedes', 'x');
+         INSERT INTO constructor_standings (year, constructor_id, constructor_name, position, points, wins, fetched_at)
+             VALUES (2024, 'mercedes', 'Mercedes', 4, 468, 4, 'x');",
+    )
+    .unwrap();
+    let r = renderer();
+    let d = r.driver(&conn, "russell", Some(2026), now()).unwrap().unwrap();
+    assert!(d.contains(r#"href="/driver/russell/2024""#), "only seasons the driver raced");
+    assert!(!d.contains(r#"href="/driver/russell/2025""#));
+    let c = r.constructor(&conn, "mercedes", Some(2026), now()).unwrap().unwrap();
+    assert!(c.contains(r#"href="/constructor/mercedes/2024""#));
+    // A season added to a driver re-renders their older season pages too.
+    let pages = site::plan(&conn, Some(2026)).unwrap();
+    assert!(pages.contains(&site::Page::Driver("russell".into(), Some(2024))));
 }
 
 #[test]

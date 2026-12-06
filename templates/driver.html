@@ -2,6 +2,8 @@
 {% import "macros.html" as m %}
 {% block content %}
 
+{{ m.year_nav(nav.years, year, nav.prev_year, nav.next_year, "/driver/" ~ driver.driver_id ~ "/") }}
+
 <a href="/standings/{{ year }}" class="back">← Poradie {{ year }}</a>
 
 <h1 class="page-title">{{ driver.full_name|nn(driver.driver_id) }}</h1>
@@ -11,7 +13,7 @@
 </p>
 
 <dl class="mt-10 grid grid-cols-3 sm:grid-cols-6 gap-y-6 gap-x-4">
-	{% for label, value in [('Poradie', rank|nn('—')), ('Body', stats.total_points|num0), ('Výhry', stats.wins), ('Pódiá', stats.podiums), ('Pole', stats.poles|nn('—')), ('Najlepšie', stats.best_finish|nn('—'))] %}
+	{% for label, value in [('Poradie', rank|nn('—')), ('Body', stats.total_points|num0), ('Výhry', stats.wins), ('Pódiá', stats.podiums), ('1. v kvalifikácii', stats.poles|nn('—')), ('Najlepšie', stats.best_finish|nn('—'))] %}
 		<div class="flex flex-col-reverse gap-1">
 			<dt class="text-[13px] text-muted">{{ label }}</dt>
 			<dd class="display text-[40px] m-0">{{ value }}</dd>
@@ -19,7 +21,7 @@
 	{% endfor %}
 </dl>
 {% if stats.poles is none and stats.raced_rounds > 0 %}
-	<p class="mt-4 text-[13px] text-muted">Pole neuvádzame: {% if stats.quali_rounds == 0 %}archív nemá výsledky kvalifikácií pre sezónu {{ year }}{% else %}výsledky kvalifikácií máme len z {{ stats.quali_rounds }} z {{ stats.raced_rounds }} pretekov{% endif %}, takže by súčet nebol presný.</p>
+	<p class="mt-4 text-[13px] text-muted">Prvé miesta v kvalifikácii neuvádzame: {% if stats.quali_rounds == 0 %}archív nemá výsledky kvalifikácií pre sezónu {{ year }}{% else %}výsledky kvalifikácií máme len z {{ stats.quali_rounds }} z {{ stats.raced_rounds }} pretekov{% endif %}, takže by súčet nebol presný.</p>
 {% endif %}
 
 <h2 class="section-title">Preteky</h2>

@@ -8,6 +8,7 @@ use anyhow::Result;
 use chrono::{DateTime, Datelike, NaiveDateTime, TimeZone, Utc};
 use rusqlite::{Connection, params};
 
+use crate::db;
 use crate::jolpica::{Api, ResultRow};
 use crate::util::{LOCAL_TZ, atom, php_float, php_int};
 
@@ -382,6 +383,10 @@ pub fn run(
                 fetched_at
             ],
         )?;
+    }
+    // Which race the official table counts up to; the standings page names it.
+    if let Some(round) = api.standings_round() {
+        db::set_state(&tx, &format!("standings_round:{year}"), &round.to_string())?;
     }
     for cs in api.constructor_standings(year) {
         let Some(c) = cs.constructor.as_ref() else {
