@@ -266,6 +266,49 @@ fn renders_home_with_next_event_and_last_winner() {
 }
 
 #[test]
+fn sync_drops_sessions_the_schedule_no_longer_lists() {
+    let (mut conn, _) = synced_db();
+    // Leftovers of an older calendar on round 2 (a sprint weekend in the fixture):
+    // a result-less Practice 2 and a Practice 3 that somehow has results.
+    conn.execute_batch(
+        "INSERT INTO sessions (session_key, meeting_key, session_name, session_type, date_start, date_end, fetched_at)
+         VALUES (2026025, 202602, 'Practice 2', 'Practice', '2026-10-23T21:00:00+00:00', '2026-10-23T22:00:00+00:00', 'x'),
+                (2026026, 202602, 'Practice 3', 'Practice', '2026-10-24T17:30:00+00:00', '2026-10-24T18:30:00+00:00', 'x');
+         INSERT INTO session_results (session_key, driver_id, position, fetched_at) VALUES (2026026, 'antonelli', 1, 'x');",
+    )
+    .unwrap();
+    let mut api = FakeApi { calls: vec![] };
+    sync::run(&mut conn, &mut api, None, now()).unwrap();
+    let names: Vec<String> = conn
+        .prepare("SELECT session_name FROM sessions WHERE meeting_key = 202602 ORDER BY session_key")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!names.contains(&"Practice 2".to_string()), "stale result-less session removed: {names:?}");
+    assert!(names.contains(&"Practice 3".to_string()), "a session with results is never removed");
+    assert!(names.contains(&"Sprint Qualifying".to_string()) && names.contains(&"Sprint".to_string()));
+}
+
+#[test]
+fn sprint_weekend_uses_sprint_labels() {
+    let (conn, _) = synced_db();
+    let r = renderer();
+    let race = r.race(&conn, 202602, now()).unwrap().unwrap();
+    assert!(race.contains(">Šprint kvalifikácia</h2>"));
+    assert!(race.contains(">Šprint</h2>"));
+    assert!(!race.contains(">Tréning 2</h2>"), "a sprint weekend has one practice");
+    assert!(!race.contains("Sprint Qualifying"), "no untranslated session name");
+
+    // Home schedule of an upcoming sprint weekend (the season's second round).
+    let before = Utc.with_ymd_and_hms(2026, 3, 10, 12, 0, 0).unwrap();
+    let home = r.home(&conn, None, before).unwrap();
+    assert!(home.contains("Šprint kvalifikácia 13. 3."));
+    assert!(home.contains("Šprint 14. 3."));
+}
+
+#[test]
 fn weekend_in_progress_is_not_a_race_in_progress() {
     let (conn, _) = synced_db();
     let r = renderer();

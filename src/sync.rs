@@ -233,6 +233,30 @@ pub fn run(
             )?;
         }
 
+        // Sessions the schedule no longer lists (a calendar change moved the round or
+        // switched its format, e.g. sprint ↔ classic) would otherwise linger forever.
+        // Only result-less ones are removed: results are imported once and a main-race
+        // re-import would notify Telegram again, so a session with results stays.
+        let keep: Vec<String> = sessions.iter().map(|s| s.session_key.to_string()).collect();
+        let stale_sql = format!(
+            "SELECT s.session_key, s.session_name,
+                    (SELECT COUNT(*) FROM session_results r WHERE r.session_key = s.session_key)
+             FROM sessions s WHERE s.meeting_key = ?1 AND s.session_key NOT IN ({})",
+            keep.join(",")
+        );
+        let stale: Vec<(i64, String, i64)> = tx
+            .prepare(&stale_sql)?
+            .query_map([meeting_key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (key, name, results) in stale {
+            if results > 0 {
+                eprintln!("[sync] round {round} {name}: not in the schedule any more, kept ({results} results)");
+            } else {
+                tx.execute("DELETE FROM sessions WHERE session_key = ?", [key])?;
+                eprintln!("[sync] round {round} {name}: not in the schedule any more, removed");
+            }
+        }
+
         // Results only for ended classified sessions, and only once per session.
         for ergast_key in ["Race", "Sprint", "Qualifying"] {
             let Some(s) = sessions.iter().find(|s| s.ergast_key == ergast_key) else {
