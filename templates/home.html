@@ -50,8 +50,11 @@
 {% if meetings %}
 	{% set done = meetings|selectattr('is_past')|list|length %}
 	<section>
-		<h2 class="section-title mt-0">Víťazstvá tímov v sezóne</h2>
-		<div class="grid gap-[3px] h-12 sm:h-14" style="grid-template-columns: repeat({{ meetings|length }}, minmax(0, 1fr))">
+		<div class="flex flex-wrap items-baseline justify-between gap-x-4 mb-3">
+			<h2 class="section-title my-0">Víťazstvá tímov v sezóne</h2>
+			<p class="text-sm text-muted m-0">Políčko otvorí detail pretekov</p>
+		</div>
+		<div class="strip grid gap-[3px] h-12 sm:h-14" style="grid-template-columns: repeat({{ meetings|length }}, minmax(0, 1fr))">
 			{% for mt in meetings %}
 				{% set label = (mt.location|nn(mt.meeting_name|nn('—'))) ~ (' — ' ~ mt.winner if mt.winner else (' — výsledky zatiaľ nie sú dostupné' if mt.is_live else (' — ' ~ mt.race_when if mt.is_next else ''))) %}
 				{% if mt.winner %}

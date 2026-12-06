@@ -15,8 +15,13 @@
 {% for p in status.pending %}
 	<p class="mt-1 text-[15px] text-muted"><a href="/race/{{ p.meeting_key }}" class="text-ink hover:underline">{{ p.meeting_name }}</a> ešte nie je započítaná, poradie sa doplní po zverejnení výsledkov.</p>
 {% endfor %}
+<nav class="mt-6 flex gap-3 text-[15px]" aria-label="Tabuľky poradia">
+	<a href="#jazdci" class="underline decoration-neutral-300 underline-offset-[3px] hover:decoration-ink">Jazdci</a>
+	<span class="text-muted" aria-hidden="true">·</span>
+	<a href="#konstrukteri" class="underline decoration-neutral-300 underline-offset-[3px] hover:decoration-ink">Konštruktéri</a>
+</nav>
 
-<h2 class="section-title">Jazdci</h2>
+<h2 id="jazdci" class="section-title scroll-mt-6">Jazdci</h2>
 {% if not drivers %}
 	{{ m.empty_box('Poradie sa objaví po prvých pretekoch.') }}
 {% else %}
@@ -47,7 +52,7 @@
 	</table>
 {% endif %}
 
-<h2 class="section-title">Konštruktéri</h2>
+<h2 id="konstrukteri" class="section-title scroll-mt-6">Konštruktéri</h2>
 {% if not constructors and year < 1958 %}
 	{{ m.empty_box('Pohár konštruktérov sa udeľuje od roku 1958.') }}
 {% elif not constructors %}

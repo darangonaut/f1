@@ -37,7 +37,7 @@
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
   }
-  a:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 3px; }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 3px; }
 }
 
 /* Condensed display type: page titles and section titles. */
@@ -62,7 +62,13 @@
   .tbl td { @apply py-2.5 px-2 first:pl-0 last:pr-0 border-b border-rule align-baseline; }
   .tbl tbody tr:hover td { @apply bg-neutral-50; }
   .tbl .num { @apply text-right; }
-  .tbl a:hover { @apply underline; }
+  /* Names are links: a quiet underline says so without colouring everything. */
+  .tbl a { @apply underline decoration-neutral-300 underline-offset-[3px] decoration-1; }
+  .tbl a:hover, .tbl a:focus-visible { @apply decoration-ink; }
+
+  /* Season strip cells sit 3px apart: the focus ring goes above the neighbours. */
+  .strip a { position: relative; }
+  .strip a:focus-visible { z-index: 1; outline-offset: 2px; }
 
   .empty { @apply py-4 text-sm text-muted border-b border-rule; }
 }
