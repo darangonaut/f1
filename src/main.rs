@@ -152,7 +152,7 @@ fn generate(
                 Some(y) => y,
                 None => db::latest_year(conn)?.unwrap_or(0),
             };
-            let pages = site::plan(conn, Some(year))?;
+            let pages = site::plan_into(conn, Some(year), Some(&cur))?;
             let st = site::build(&renderer, conn, &cur, &pages, now)?;
             println!(
                 "[gen] incremental (season {year}): {} pages rendered, {} written, {:.2}s",

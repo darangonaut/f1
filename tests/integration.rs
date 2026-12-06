@@ -423,11 +423,21 @@ fn standings_say_which_races_they_count() {
     let sunday_evening = Utc.with_ymd_and_hms(2026, 12, 6, 16, 0, 0).unwrap();
     let st = r.standings(&conn, Some(2026), sunday_evening).unwrap();
     assert!(st.contains("Abu Dhabi Grand Prix</a> ešte nie je započítaná"));
+    // Jolpica already labels the table with the finale's round: no results, not counted.
+    db::set_state(&conn, "standings_round:2026", "23").unwrap();
+    let st = r.standings(&conn, Some(2026), sunday_evening).unwrap();
+    assert!(st.contains("Po 22 z 23 pretekov"));
     let race = r.race(&conn, 202623, sunday_evening).unwrap().unwrap();
     assert!(race.contains("Výsledky ešte nie sú dostupné."));
 
-    // Once the table counts every race it is final.
-    db::set_state(&conn, "standings_round:2026", "23").unwrap();
+    // Once the finale has results the table is final.
+    conn.execute_batch(
+        "INSERT INTO sessions (session_key, meeting_key, session_name, session_type, date_start, date_end, fetched_at)
+             VALUES (2026230, 202623, 'Race', 'Race', '2026-12-06T13:00:00+00:00', '2026-12-06T15:00:00+00:00', 'x')
+             ON CONFLICT(session_key) DO NOTHING;
+         INSERT INTO session_results (session_key, driver_id, position, fetched_at) VALUES (2026230, 'russell', 1, 'x');",
+    )
+    .unwrap();
     let st = r.standings(&conn, Some(2026), sunday_evening).unwrap();
     assert!(st.contains("Konečné poradie po 23 pretekoch"));
     assert!(!st.contains("ešte nie je započítaná"));
@@ -449,9 +459,14 @@ fn driver_and_team_pages_switch_seasons() {
     assert!(!d.contains(r#"href="/driver/russell/2025""#));
     let c = r.constructor(&conn, "mercedes", Some(2026), now()).unwrap().unwrap();
     assert!(c.contains(r#"href="/constructor/mercedes/2024""#));
-    // A season added to a driver re-renders their older season pages too.
-    let pages = site::plan(&conn, Some(2026)).unwrap();
+    // A season added to a driver re-renders their older season pages too, once.
+    let out = tmpdir("seasons");
+    let pages = site::plan_into(&conn, Some(2026), Some(&out)).unwrap();
     assert!(pages.contains(&site::Page::Driver("russell".into(), Some(2024))));
+    site::build(&r, &conn, &out, &pages, now()).unwrap();
+    let pages = site::plan_into(&conn, Some(2026), Some(&out)).unwrap();
+    assert!(!pages.contains(&site::Page::Driver("russell".into(), Some(2024))));
+    let _ = fs::remove_dir_all(&out);
 }
 
 #[test]

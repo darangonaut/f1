@@ -547,8 +547,8 @@ fn when_text(start: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
-/// After which race the official standings hold: the round Jolpica's table counts up to
-/// (stored by the sync), or for seasons synced before that, the rounds with race results.
+/// After which race the official standings hold: the latest race with results, capped by the round
+/// Jolpica's table reports (stored by the sync) in case the table lags behind the results.
 /// `pending` lists races that have started but are not in the table yet.
 fn standings_status(conn: &Connection, year: i64, now: DateTime<Utc>) -> Result<Json> {
     let meetings = db::meetings(conn, year)?;
@@ -559,11 +559,13 @@ fn standings_status(conn: &Connection, year: i64, now: DateTime<Utc>) -> Result<
         let race = db::race_session(conn, key)?;
         starts.push(race.as_ref().and_then(|r| db::text(r, "date_start")).and_then(parse_ts));
         if db::meeting_winner(conn, key, year)?.is_some() {
-            with_results += 1;
+            with_results = starts.len(); // through the latest race with results
         }
     }
+    // Jolpica labels the table with the latest scheduled round even before that race is run,
+    // so the round only caps the count; the races with results set it.
     let counted = match db::get_state(conn, &format!("standings_round:{year}"))? {
-        Some(r) => r.parse::<usize>().unwrap_or(with_results),
+        Some(r) => r.parse::<usize>().unwrap_or(with_results).min(with_results),
         None => with_results,
     }
     .min(meetings.len());

@@ -79,6 +79,13 @@ fn safe_id(id: &str) -> bool {
 /// Pages to (re)generate. `year = None` → the whole site; `Some(y)` → pages that depend on
 /// season `y` plus the global ones (home, seasons, standings, 404).
 pub fn plan(conn: &Connection, year: Option<i64>) -> Result<Vec<Page>> {
+    plan_into(conn, year, None)
+}
+
+/// `plan` for an incremental build into `out`: a driver or constructor whose page for the
+/// season is not there yet is new to it, so their other season pages (which list the
+/// seasons) are re-rendered too.
+pub fn plan_into(conn: &Connection, year: Option<i64>, out: Option<&Path>) -> Result<Vec<Page>> {
     let latest = db::latest_year(conn)?;
     let mut pages = vec![
         Page::Home,
@@ -103,7 +110,7 @@ pub fn plan(conn: &Connection, year: Option<i64>) -> Result<Vec<Page>> {
             continue;
         }
         // Every season page of a driver lists their seasons: a new one changes them all.
-        if year.is_some() {
+        if year.is_some() && out.is_some_and(|o| !o.join(Page::Driver(id.clone(), Some(y)).file()).exists()) {
             for other in db::driver_seasons(conn, &id)? {
                 pages.push(Page::Driver(id.clone(), Some(other)));
             }
@@ -117,7 +124,7 @@ pub fn plan(conn: &Connection, year: Option<i64>) -> Result<Vec<Page>> {
         if !safe_id(&id) {
             continue;
         }
-        if year.is_some() {
+        if year.is_some() && out.is_some_and(|o| !o.join(Page::Constructor(id.clone(), Some(y)).file()).exists()) {
             for other in db::constructor_seasons(conn, &id)? {
                 pages.push(Page::Constructor(id.clone(), Some(other)));
             }
