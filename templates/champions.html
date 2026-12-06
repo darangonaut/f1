@@ -3,6 +3,7 @@
 {% block content %}
 
 <h1 class="page-title">Majstri sveta</h1>
+<p class="mt-4 text-[17px] text-muted">Rebríčky najúspešnejších a pod nimi <a href="#podla-rokov" class="text-ink underline">majstri podľa rokov ↓</a></p>
 
 {% if top_drivers or top_constructors %}
 <div class="grid sm:grid-cols-2 gap-x-12">
@@ -13,7 +14,7 @@
 			<tbody>
 			{% for d in top_drivers %}
 				<tr>
-					<td><a href="/driver/{{ d.id }}/{{ d.years|last }}" class="font-medium">{{ d.name }}</a><div class="text-[13px] text-muted mt-0.5">{{ d.years|join(", ") }}</div></td>
+					<td><a href="/driver/{{ d.id }}/{{ d.years|last }}" class="font-medium">{{ d.name }}</a><div class="text-[13px] text-muted mt-0.5">{% for y in d.years %}<a href="/driver/{{ d.id }}/{{ y }}" class="hover:text-ink">{{ y }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</div></td>
 					<td class="num display text-[26px]">{{ d.titles }}</td>
 				</tr>
 			{% endfor %}
@@ -28,7 +29,7 @@
 			<tbody>
 			{% for c in top_constructors %}
 				<tr>
-					<td><span class="flex items-center gap-3">{{ m.swatch(c.id) }}<a href="/constructor/{{ c.id }}/{{ c.years|last }}" class="font-medium">{{ c.name }}</a></span><div class="text-[13px] text-muted mt-0.5 pl-[24px]">{{ c.years|join(", ") }}</div></td>
+					<td><span class="flex items-center gap-3">{{ m.swatch(c.id) }}<a href="/constructor/{{ c.id }}/{{ c.years|last }}" class="font-medium">{{ c.name }}</a></span><div class="text-[13px] text-muted mt-0.5 pl-[24px]">{% for y in c.years %}<a href="/constructor/{{ c.id }}/{{ y }}" class="hover:text-ink">{{ y }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</div></td>
 					<td class="num display text-[26px]">{{ c.titles }}</td>
 				</tr>
 			{% endfor %}
@@ -39,7 +40,7 @@
 </div>
 {% endif %}
 
-<h2 class="section-title">Podľa rokov</h2>
+<h2 class="section-title scroll-mt-6" id="podla-rokov">Podľa rokov</h2>
 {% if not champions %}
 	{{ m.empty_box('Žiadne dáta.') }}
 {% else %}

@@ -8,12 +8,24 @@
 			{% if y == year %}<span class="text-ink font-semibold" aria-current="page">{{ y }}</span>{% else %}<a href="{{ dest }}{{ y }}" class="hover:text-ink">{{ y }}</a>{% endif %}
 		{% endfor %}
 		{% if year not in recent %}
-			<span aria-hidden="true">…</span>
-			{% if next_year and next_year not in recent %}<a href="{{ dest }}{{ next_year }}" class="hover:text-ink">{{ next_year }}</a>{% endif %}
+			{% if next_year not in recent %}
+				<span aria-hidden="true">…</span>
+				<a href="{{ dest }}{{ next_year }}" class="hover:text-ink">{{ next_year }}</a>
+			{% endif %}
 			<span class="text-ink font-semibold" aria-current="page">{{ year }}</span>
 			{% if prev_year %}<a href="{{ dest }}{{ prev_year }}" class="hover:text-ink">{{ prev_year }}</a>{% endif %}
 		{% endif %}
-		{% if years|length > 5 %}<a href="/seasons" class="hover:text-ink">všetky sezóny</a>{% endif %}
+		{% if years|length > 5 %}
+			{#- Expands in place and keeps the page type: on standings every year links to standings. -#}
+			<details class="[&[open]]:basis-full">
+				<summary class="cursor-pointer list-none hover:text-ink [&::-webkit-details-marker]:hidden">všetky sezóny</summary>
+				<div class="mt-3 grid grid-cols-5 sm:grid-cols-10 gap-x-4 gap-y-1">
+					{% for y in years %}
+						{% if y == year %}<span class="py-1 text-ink font-semibold" aria-current="page">{{ y }}</span>{% else %}<a href="{{ dest }}{{ y }}" class="py-1 hover:text-ink">{{ y }}</a>{% endif %}
+					{% endfor %}
+				</div>
+			</details>
+		{% endif %}
 	</nav>
 {% endif %}
 {% endmacro %}

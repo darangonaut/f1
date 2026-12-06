@@ -328,8 +328,13 @@ pub struct DriverStats {
     pub total_points: f64,
     pub wins: i64,
     pub podiums: i64,
-    pub poles: i64,
+    /// `None` when qualifying results are missing for some of the season's raced
+    /// rounds (the archive has no qualifying before 2006): an unknown count is not 0.
+    pub poles: Option<i64>,
     pub best_finish: Option<i64>,
+    /// Rounds with a race classification, and how many of them have qualifying results.
+    pub raced_rounds: i64,
+    pub quali_rounds: i64,
 }
 
 pub fn driver_season_stats(conn: &Connection, driver_id: &str, year: i64) -> Result<DriverStats> {
@@ -361,13 +366,31 @@ pub fn driver_season_stats(conn: &Connection, driver_id: &str, year: i64) -> Res
          WHERE m.year = ?1 AND s.session_type = 'Race' AND s.session_name = 'Race' AND sr.driver_id = ?2
            AND sr.position IS NOT NULL",
     )?;
+    let rounds_with = |session: &str| -> Result<i64> {
+        Ok(conn.query_row(
+            "SELECT COUNT(DISTINCT m.meeting_key) FROM meetings m
+             JOIN sessions s ON s.meeting_key = m.meeting_key AND s.session_name = ?2
+             WHERE m.year = ?1 AND EXISTS (SELECT 1 FROM session_results r WHERE r.session_key = s.session_key)",
+            (year, session),
+            |r| r.get::<_, i64>(0),
+        )?)
+    };
+    let raced_rounds = rounds_with("Race")?;
+    let quali_rounds = rounds_with("Qualifying")?;
+    let poles = if raced_rounds > 0 && quali_rounds >= raced_rounds {
+        Some(poles.unwrap_or(0))
+    } else {
+        None
+    };
     Ok(DriverStats {
         position: st.as_ref().and_then(|r| int(r, "position")),
         total_points: st.as_ref().and_then(|r| float(r, "points")).unwrap_or(0.0),
         wins: st.as_ref().and_then(|r| int(r, "wins")).unwrap_or(0),
         podiums: podiums.unwrap_or(0),
-        poles: poles.unwrap_or(0),
+        poles,
         best_finish: best,
+        raced_rounds,
+        quali_rounds,
     })
 }
 

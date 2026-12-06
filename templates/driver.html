@@ -11,13 +11,16 @@
 </p>
 
 <dl class="mt-10 grid grid-cols-3 sm:grid-cols-6 gap-y-6 gap-x-4">
-	{% for label, value in [('Poradie', rank|nn('—')), ('Body', stats.total_points|num0), ('Výhry', stats.wins), ('Pódiá', stats.podiums), ('Pole', stats.poles), ('Najlepšie', stats.best_finish|nn('—'))] %}
+	{% for label, value in [('Poradie', rank|nn('—')), ('Body', stats.total_points|num0), ('Výhry', stats.wins), ('Pódiá', stats.podiums), ('Pole', stats.poles|nn('—')), ('Najlepšie', stats.best_finish|nn('—'))] %}
 		<div class="flex flex-col-reverse gap-1">
 			<dt class="text-[13px] text-muted">{{ label }}</dt>
 			<dd class="display text-[40px] m-0">{{ value }}</dd>
 		</div>
 	{% endfor %}
 </dl>
+{% if stats.poles is none and stats.raced_rounds > 0 %}
+	<p class="mt-4 text-[13px] text-muted">Pole neuvádzame: {% if stats.quali_rounds == 0 %}archív nemá výsledky kvalifikácií pre sezónu {{ year }}{% else %}výsledky kvalifikácií máme len z {{ stats.quali_rounds }} z {{ stats.raced_rounds }} pretekov{% endif %}, takže by súčet nebol presný.</p>
+{% endif %}
 
 <h2 class="section-title">Preteky</h2>
 {% if not season %}

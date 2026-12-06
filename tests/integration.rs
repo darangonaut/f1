@@ -292,6 +292,46 @@ fn sync_drops_sessions_the_schedule_no_longer_lists() {
 }
 
 #[test]
+fn unknown_pole_count_is_a_dash_not_zero() {
+    let (conn, _) = synced_db();
+    let r = renderer();
+    // Fixture: round 22 has race and qualifying results → poles are known.
+    let d = r.driver(&conn, "russell", Some(2026), now()).unwrap().unwrap();
+    assert!(!d.contains("Pole neuvádzame"));
+    // Without the qualifying classification the count is unknown, not 0.
+    conn.execute(
+        "DELETE FROM session_results WHERE session_key IN (SELECT session_key FROM sessions WHERE session_name = 'Qualifying')",
+        [],
+    )
+    .unwrap();
+    let d = r.driver(&conn, "russell", Some(2026), now()).unwrap().unwrap();
+    assert!(d.contains("Pole neuvádzame: archív nemá výsledky kvalifikácií pre sezónu 2026"));
+    assert!(d.contains(r#"<dt class="text-[13px] text-muted">Pole</dt>"#));
+    assert!(d.contains(r#"<dd class="display text-[40px] m-0">—</dd>"#));
+}
+
+#[test]
+fn archive_pages_keep_their_context() {
+    let (conn, _) = synced_db();
+    // Older seasons so the year navigation has more than five years.
+    for y in 1950..=1955 {
+        conn.execute(
+            "INSERT INTO meetings (meeting_key, year, meeting_name, date_start, fetched_at) VALUES (?1, ?2, 'GP', ?3, 'x')",
+            (y * 100 + 1, y, format!("{y}-05-01T12:00:00+00:00")),
+        )
+        .unwrap();
+    }
+    let r = renderer();
+    let st = r.standings(&conn, Some(2026), now()).unwrap();
+    assert!(st.contains("všetky sezóny"));
+    assert!(st.contains(r#"href="/standings/1950""#), "the year list stays on standings");
+    let old = r.standings(&conn, Some(1950), now()).unwrap();
+    assert!(old.contains("Pohár konštruktérov sa udeľuje od roku 1958."));
+    let home = r.home(&conn, Some(1953), now()).unwrap();
+    assert!(home.contains(r#"href="/season/1950""#), "on the season overview it stays on seasons");
+}
+
+#[test]
 fn sprint_weekend_uses_sprint_labels() {
     let (conn, _) = synced_db();
     let r = renderer();

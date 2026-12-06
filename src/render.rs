@@ -287,6 +287,7 @@ impl Renderer {
             "stats": {
                 "position": st.position, "total_points": st.total_points, "wins": st.wins,
                 "podiums": st.podiums, "poles": st.poles, "best_finish": st.best_finish,
+                "raced_rounds": st.raced_rounds, "quali_rounds": st.quali_rounds,
             },
             "season": db::driver_season(conn, id, year)?,
             "rank": st.position,

@@ -38,8 +38,10 @@
 {% endif %}
 
 <h2 class="section-title">Konštruktéri</h2>
-{% if not constructors %}
-	{{ m.empty_box('Žiadne dáta.') }}
+{% if not constructors and year < 1958 %}
+	{{ m.empty_box('Pohár konštruktérov sa udeľuje od roku 1958.') }}
+{% elif not constructors %}
+	{{ m.empty_box('Poradie sa objaví po prvých pretekoch.') }}
 {% else %}
 	<table class="tbl">
 		<thead>
