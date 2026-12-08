@@ -16,8 +16,11 @@ fn fixture(name: &str) -> Value {
 }
 
 /// Serves fixtures; only round 22 of 2026 has classifications.
+#[derive(Default)]
 struct FakeApi {
     calls: Vec<String>,
+    /// Replaces the round 22 race classification (a correction, or an empty answer).
+    race_22: Option<Vec<ResultRow>>,
 }
 
 impl Api for FakeApi {
@@ -32,6 +35,9 @@ impl Api for FakeApi {
     fn race_results(&mut self, year: i32, round: i64) -> Vec<ResultRow> {
         self.calls.push(format!("results {year}/{round}"));
         if (year, round) == (2026, 22) {
+            if let Some(rows) = &self.race_22 {
+                return rows.clone();
+            }
             jolpica::parse_results(&fixture("results_2026_22.json"), "Results")
         } else {
             vec![]
@@ -79,7 +85,7 @@ fn now() -> DateTime<Utc> {
 
 fn synced_db() -> (rusqlite::Connection, sync::SyncOutcome) {
     let mut conn = db::open_in_memory().unwrap();
-    let mut api = FakeApi { calls: vec![] };
+    let mut api = FakeApi::default();
     let out = sync::run(&mut conn, &mut api, None, now()).unwrap();
     (conn, out)
 }
@@ -190,7 +196,7 @@ fn sync_imports_and_notifies_once() {
     assert_eq!(msg.matches('\n').count(), 6);
 
     // Second run: results already stored → nothing new, nothing sent, no refetch of round 22.
-    let mut api = FakeApi { calls: vec![] };
+    let mut api = FakeApi::default();
     let again = sync::run(&mut conn, &mut api, None, now()).unwrap();
     assert!(again.new_races.is_empty());
     assert!(!api.calls.contains(&"results 2026/22".to_string()));
@@ -280,7 +286,7 @@ fn sync_drops_sessions_the_schedule_no_longer_lists() {
          INSERT INTO session_results (session_key, driver_id, position, fetched_at) VALUES (2026026, 'antonelli', 1, 'x');",
     )
     .unwrap();
-    let mut api = FakeApi { calls: vec![] };
+    let mut api = FakeApi::default();
     sync::run(&mut conn, &mut api, None, now()).unwrap();
     let names: Vec<String> = conn
         .prepare("SELECT session_name FROM sessions WHERE meeting_key = 202602 ORDER BY session_key")
@@ -619,4 +625,87 @@ fn env_file_parsing() {
     assert_eq!(m["B"], "two words");
     assert_eq!(m["C"], "x");
     assert_eq!(m["D"], "y");
+}
+
+/// Round 22 with P2 and P3 swapped, as after a stewards' decision.
+fn corrected_22() -> Vec<ResultRow> {
+    let mut rows = jolpica::parse_results(&fixture("results_2026_22.json"), "Results");
+    let (a, b) = (rows[1].driver.clone(), rows[2].driver.clone());
+    rows[1].driver = b;
+    rows[2].driver = a;
+    rows
+}
+
+fn stored_p2(conn: &rusqlite::Connection) -> String {
+    conn.query_row(
+        "SELECT driver_id FROM session_results WHERE session_key = 2026220 AND position = 2",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+fn race_22_rows(conn: &rusqlite::Connection) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM session_results WHERE session_key = 2026220",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn corrected_results_replace_stored_ones_without_a_second_notification() {
+    let (mut conn, _) = synced_db();
+    assert_eq!(stored_p2(&conn), "russell");
+
+    let later = now() + chrono::Duration::hours(2);
+    let mut api = FakeApi {
+        race_22: Some(corrected_22()),
+        ..Default::default()
+    };
+    let out = sync::run(&mut conn, &mut api, None, later).unwrap();
+    assert!(api.calls.contains(&"results 2026/22".to_string()));
+    assert_eq!(stored_p2(&conn), "piastri");
+    assert!(out.new_races.is_empty(), "a correction must not notify Telegram again");
+    assert!(out.touched_meetings.contains(&202622), "the race page is rebuilt");
+
+    // Within the hour the session is not asked again.
+    let mut api = FakeApi::default();
+    sync::run(&mut conn, &mut api, None, later + chrono::Duration::minutes(15)).unwrap();
+    assert!(!api.calls.contains(&"results 2026/22".to_string()));
+}
+
+#[test]
+fn empty_or_unchanged_recheck_keeps_results() {
+    let (mut conn, _) = synced_db();
+    let before = race_22_rows(&conn);
+
+    let mut api = FakeApi {
+        race_22: Some(vec![]),
+        ..Default::default()
+    };
+    let out = sync::run(&mut conn, &mut api, None, now() + chrono::Duration::hours(2)).unwrap();
+    assert!(api.calls.contains(&"results 2026/22".to_string()));
+    assert_eq!(race_22_rows(&conn), before, "an empty answer must not delete results");
+    assert!(!out.touched_meetings.contains(&202622));
+
+    let mut api = FakeApi::default();
+    let out = sync::run(&mut conn, &mut api, None, now() + chrono::Duration::hours(4)).unwrap();
+    assert!(api.calls.contains(&"results 2026/22".to_string()));
+    assert_eq!(race_22_rows(&conn), before);
+    assert!(out.new_races.is_empty());
+    assert!(!out.touched_meetings.contains(&202622), "unchanged results rebuild nothing");
+}
+
+#[test]
+fn old_results_are_not_rechecked() {
+    let (mut conn, _) = synced_db();
+    let mut api = FakeApi {
+        race_22: Some(corrected_22()),
+        ..Default::default()
+    };
+    sync::run(&mut conn, &mut api, None, now() + chrono::Duration::days(10)).unwrap();
+    assert!(!api.calls.contains(&"results 2026/22".to_string()));
+    assert_eq!(stored_p2(&conn), "russell");
 }

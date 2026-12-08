@@ -1,8 +1,9 @@
 //! Jolpica → SQLite sync (port of bin/sync-f1.php).
 //!
-//! Deduplication of Telegram notifications works exactly as before: results of a
-//! session are imported only once (a session that already has rows is skipped), and
-//! only a *fresh* import of a main Race classification produces a notification.
+//! Deduplication of Telegram notifications: only the *first* import of a main Race
+//! classification produces a notification. For a few days after a session its stored
+//! results are re-checked (stewards' penalties, FIA corrections); a correction rewrites
+//! them silently, and an empty answer never removes what is stored.
 
 use anyhow::Result;
 use chrono::{DateTime, Datelike, NaiveDateTime, TimeZone, Utc};
@@ -14,6 +15,11 @@ use crate::util::{LOCAL_TZ, atom, php_float, php_int};
 
 /// (Ergast key, session_key offset, session_type, session_name, duration in minutes).
 /// Sprint is stored as session_type 'Race' so its points feed the standings.
+/// How long after a session its stored results are re-checked for corrections.
+const RECHECK_DAYS: i64 = 7;
+/// Minimum gap between two re-checks of the same session.
+const RECHECK_EVERY_MIN: i64 = 60;
+
 const SESSION_SPECS: [(&str, i64, &str, &str, i64); 8] = [
     ("Race", 0, "Race", "Race", 180),
     ("Qualifying", 1, "Qualifying", "Qualifying", 60),
@@ -78,6 +84,38 @@ pub fn map_result_row(r: &ResultRow, driver_id: &str) -> MappedResult {
         dns: dns as i64,
         dsq: dsq as i64,
     }
+}
+
+fn stored_results(conn: &Connection, session_key: i64) -> Result<Vec<MappedResult>> {
+    let mut stmt = conn.prepare(
+        "SELECT driver_id, position, points, number_of_laps, duration, dnf, dns, dsq
+         FROM session_results WHERE session_key = ?",
+    )?;
+    let rows = stmt
+        .query_map([session_key], |r| {
+            Ok(MappedResult {
+                driver_id: r.get(0)?,
+                position: r.get(1)?,
+                points: r.get(2)?,
+                number_of_laps: r.get(3)?,
+                duration: r.get(4)?,
+                dnf: r.get(5)?,
+                dns: r.get(6)?,
+                dsq: r.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// Same classification regardless of row order.
+pub fn same_results(a: &[MappedResult], b: &[MappedResult]) -> bool {
+    let key = |v: &[MappedResult]| {
+        let mut v = v.to_vec();
+        v.sort_by(|x, y| x.driver_id.cmp(&y.driver_id));
+        v
+    };
+    a.len() == b.len() && key(a) == key(b)
 }
 
 /// 3-letter code for the country badge. Ergast gives only the country name.
@@ -251,14 +289,16 @@ pub fn run(
             .collect::<rusqlite::Result<_>>()?;
         for (key, name, results) in stale {
             if results > 0 {
-                eprintln!("[sync] round {round} {name}: not in the schedule any more, kept ({results} results)");
+                eprintln!(
+                    "[sync] round {round} {name}: not in the schedule any more, kept ({results} results)"
+                );
             } else {
                 tx.execute("DELETE FROM sessions WHERE session_key = ?", [key])?;
                 eprintln!("[sync] round {round} {name}: not in the schedule any more, removed");
             }
         }
 
-        // Results only for ended classified sessions, and only once per session.
+        // Results for ended classified sessions: imported once, then re-checked for corrections.
         for ergast_key in ["Race", "Sprint", "Qualifying"] {
             let Some(s) = sessions.iter().find(|s| s.ergast_key == ergast_key) else {
                 continue;
@@ -271,8 +311,24 @@ pub fn run(
                 [s.session_key],
                 |r| r.get(0),
             )?;
-            if existing > 0 {
-                continue;
+            let recheck = existing > 0;
+            if recheck {
+                if s.end < now - chrono::Duration::days(RECHECK_DAYS) {
+                    continue;
+                }
+                let last: Option<String> = tx.query_row(
+                    "SELECT MAX(fetched_at) FROM session_results WHERE session_key = ?",
+                    [s.session_key],
+                    |r| r.get(0),
+                )?;
+                let checked_recently = last
+                    .and_then(|l| NaiveDateTime::parse_from_str(&l, "%Y-%m-%d %H:%M:%S").ok())
+                    .is_some_and(|l| {
+                        local_now.naive_local() - l < chrono::Duration::minutes(RECHECK_EVERY_MIN)
+                    });
+                if checked_recently {
+                    continue;
+                }
             }
             let rows = match ergast_key {
                 "Race" => api.race_results(year, round),
@@ -280,8 +336,36 @@ pub fn run(
                 _ => api.qualifying_results(year, round),
             };
             if rows.is_empty() {
-                println!("  round {round} {}: no results yet", s.name);
+                // A re-check that comes back empty (API hiccup) keeps what is stored.
+                if !recheck {
+                    println!("  round {round} {}: no results yet", s.name);
+                }
                 continue;
+            }
+            if recheck {
+                let fresh: Vec<MappedResult> = rows
+                    .iter()
+                    .filter_map(|r| {
+                        let id = r.driver.as_ref()?.driver_id.as_deref()?;
+                        Some(map_result_row(r, id))
+                    })
+                    .collect();
+                if fresh.is_empty() {
+                    continue;
+                }
+                if same_results(&stored_results(&tx, s.session_key)?, &fresh) {
+                    tx.execute(
+                        "UPDATE session_results SET fetched_at = ? WHERE session_key = ?",
+                        params![fetched_at, s.session_key],
+                    )?;
+                    continue;
+                }
+                // Drivers dropped from the corrected classification must not linger.
+                tx.execute(
+                    "DELETE FROM session_results WHERE session_key = ?",
+                    [s.session_key],
+                )?;
+                println!("  round {round} {}: results corrected", s.name);
             }
 
             let mut mapped = Vec::new();
@@ -353,7 +437,7 @@ pub fn run(
             if !out.touched_meetings.contains(&meeting_key) {
                 out.touched_meetings.push(meeting_key);
             }
-            if ergast_key == "Race" {
+            if ergast_key == "Race" && !recheck {
                 out.new_races.push(NewRaceResult {
                     meeting_key,
                     year,
