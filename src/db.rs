@@ -18,6 +18,12 @@ CREATE TABLE IF NOT EXISTS gen_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+-- Main races whose first classification was imported but whose Telegram message is not
+-- sent yet: queued by the sync, sent (and removed) only after the site was generated.
+CREATE TABLE IF NOT EXISTS pending_notifications (
+    meeting_key INTEGER PRIMARY KEY,
+    attempts INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 pub fn open(path: &Path) -> Result<Connection> {

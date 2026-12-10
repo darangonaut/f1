@@ -1,7 +1,8 @@
 //! Jolpica → SQLite sync (port of bin/sync-f1.php).
 //!
 //! Deduplication of Telegram notifications: only the *first* import of a main Race
-//! classification produces a notification. For a few days after a session its stored
+//! classification queues a notification (`pending_notifications`, sent after the site is
+//! generated). For a few days after a session its stored
 //! results are re-checked (stewards' penalties, FIA corrections); a correction rewrites
 //! them silently, and an empty answer never removes what is stored.
 
@@ -43,7 +44,7 @@ pub struct MappedResult {
     pub dsq: i64,
 }
 
-/// A main-race classification imported during this run (→ one Telegram message).
+/// A main-race classification imported for the first time (→ one Telegram message).
 #[derive(Debug, Clone)]
 pub struct NewRaceResult {
     pub meeting_key: i64,
@@ -86,7 +87,7 @@ pub fn map_result_row(r: &ResultRow, driver_id: &str) -> MappedResult {
     }
 }
 
-fn stored_results(conn: &Connection, session_key: i64) -> Result<Vec<MappedResult>> {
+pub fn stored_results(conn: &Connection, session_key: i64) -> Result<Vec<MappedResult>> {
     let mut stmt = conn.prepare(
         "SELECT driver_id, position, points, number_of_laps, duration, dnf, dns, dsq
          FROM session_results WHERE session_key = ?",
@@ -446,6 +447,12 @@ pub fn run(
                 out.touched_meetings.push(meeting_key);
             }
             if ergast_key == "Race" && !recheck {
+                // Queued in the same transaction as the results: sent after the site is
+                // generated, and kept for the next run if that fails.
+                tx.execute(
+                    "INSERT OR IGNORE INTO pending_notifications (meeting_key) VALUES (?)",
+                    [meeting_key],
+                )?;
                 out.new_races.push(NewRaceResult {
                     meeting_key,
                     year,

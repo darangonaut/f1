@@ -1,5 +1,5 @@
-//! f1gen — syncs F1 data from Jolpica into SQLite, sends Telegram notifications for new
-//! race results and regenerates the static site served by nginx. Run from cron; exits.
+//! f1gen — syncs F1 data from Jolpica into SQLite, regenerates the static site served by
+//! nginx and then sends Telegram notifications for new race results. Run from cron; exits.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -78,10 +78,10 @@ fn run() -> Result<()> {
 
     let mut synced_year = None;
     let mut sync_error = None;
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .map_err(|_| anyhow::anyhow!("rustls provider already installed"))?;
     if args.sync {
-        rustls::crypto::ring::default_provider()
-            .install_default()
-            .map_err(|_| anyhow::anyhow!("rustls provider already installed"))?;
         // A cron run must finish well before the next one; an explicit backfill may wait longer.
         let budget = if args.year.is_some() {
             jolpica::BACKFILL_BUDGET
@@ -90,19 +90,7 @@ fn run() -> Result<()> {
         };
         let mut api = jolpica::Jolpica::new(budget)?;
         match sync::run(&mut conn, &mut api, args.year, now) {
-            Ok(outcome) => {
-                let mut tg = telegram::Telegram::from_config(
-                    cfg.telegram_token.clone(),
-                    cfg.telegram_chat.clone(),
-                )?;
-                telegram::notify_new_races(
-                    &conn,
-                    &outcome.new_races,
-                    tg.as_mut().map(|t| t as &mut dyn telegram::Notifier),
-                    args.notify,
-                )?;
-                synced_year = Some(outcome.year as i64);
-            }
+            Ok(outcome) => synced_year = Some(outcome.year as i64),
             // The pages are still re-rendered from what is stored (countdowns, "next" markers),
             // but the run fails so the outage shows up in the log and the exit code.
             Err(e) => sync_error = Some(e),
@@ -115,6 +103,14 @@ fn run() -> Result<()> {
     }
 
     generate(&cfg, &conn, args.full, synced_year)?;
+    // Only now that the race page exists: a failed generate leaves the queue for the next run.
+    let mut tg =
+        telegram::Telegram::from_config(cfg.telegram_token.clone(), cfg.telegram_chat.clone())?;
+    telegram::notify_pending(
+        &conn,
+        tg.as_mut().map(|t| t as &mut dyn telegram::Notifier),
+        args.notify,
+    )?;
     if let Some(e) = sync_error {
         return Err(e.context("sync failed, site re-rendered from stored data"));
     }

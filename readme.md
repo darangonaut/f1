@@ -20,7 +20,7 @@ The original Nette 3 + Latte + MariaDB app lives in [`legacy-php/`](legacy-php/)
 ```
 f1/
 ├── src/
-│   ├── main.rs          # CLI: sync → notify → generate
+│   ├── main.rs          # CLI: sync → generate → notify
 │   ├── jolpica.rs       # throttled API client + response parsing
 │   ├── sync.rs          # Jolpica → SQLite (port of the old bin/sync-f1.php)
 │   ├── telegram.rs      # race-result notifications (MarkdownV2)
@@ -42,10 +42,13 @@ f1/
 ## How it works
 
 ```
-cron */15 ─► f1gen ─► Jolpica-F1 API ─► SQLite ─► Telegram (new race results only)
+cron */15 ─► f1gen ─► Jolpica-F1 API ─► SQLite
                                           │
                                           ▼
                           static/releases/<stamp>/**/index.html ◄─ nginx (try_files + SSI)
+                                          │
+                                          ▼
+                                  Telegram (new race results only, after the build)
 ```
 
 - **Incremental run** (every cron run): pages of the synced season + global pages
@@ -57,8 +60,10 @@ cron */15 ─► f1gen ─► Jolpica-F1 API ─► SQLite ─► Telegram (new 
 - **Full run** (`--full`, first run, new season in the DB, or changed templates/assets):
   everything (~4 400 pages) is rendered into a fresh `releases/<stamp>` directory and the
   `site` symlink is swapped atomically; the previous release is kept, older ones pruned.
-- **Telegram de-duplication**: results of a session are imported only once; a notification
-  is sent only when a main-race classification is imported for the first time.
+- **Telegram de-duplication**: results of a session are imported only once; the first import
+  of a main-race classification queues a notification (`pending_notifications`, same
+  transaction). The queue is sent only after the site was generated, so a failed build keeps
+  the message for the next run; a failed send is retried on up to 3 runs.
 
 ```bash
 f1gen [--full] [--no-sync] [--no-notify] [--year YYYY] [--config FILE]

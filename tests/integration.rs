@@ -76,12 +76,14 @@ impl Api for FakeApi {
 #[derive(Default)]
 struct FakeNotifier {
     sent: Vec<String>,
+    /// Every send fails (Telegram down).
+    fail: bool,
 }
 
 impl Notifier for FakeNotifier {
     fn send(&mut self, text: &str) -> bool {
         self.sent.push(text.to_string());
-        true
+        !self.fail
     }
 }
 
@@ -187,7 +189,7 @@ fn sync_imports_and_notifies_once() {
     assert_eq!(out.new_races[0].meeting_key, 202622);
 
     let mut tg = FakeNotifier::default();
-    let n = telegram::notify_new_races(&conn, &out.new_races, Some(&mut tg), true).unwrap();
+    let n = telegram::notify_pending(&conn, Some(&mut tg), true).unwrap();
     assert_eq!(n, 1);
     let msg = &tg.sent[0];
     assert!(
@@ -209,7 +211,7 @@ fn sync_imports_and_notifies_once() {
     assert!(!api.calls.contains(&"results 2026/22".to_string()));
     assert!(!api.calls.contains(&"qualifying 2026/22".to_string()));
     let mut tg2 = FakeNotifier::default();
-    telegram::notify_new_races(&conn, &again.new_races, Some(&mut tg2), true).unwrap();
+    telegram::notify_pending(&conn, Some(&mut tg2), true).unwrap();
     assert!(tg2.sent.is_empty());
 
     // Future sessions are never fetched (Abu Dhabi, round 23).
@@ -217,18 +219,54 @@ fn sync_imports_and_notifies_once() {
 }
 
 #[test]
+fn notification_waits_for_a_successful_run() {
+    // Run 1 imports the race, then site generation fails: main() never reaches the notify step.
+    let (mut conn, _) = synced_db();
+
+    // Run 2: nothing new to import, but the queued message is sent once the site is built.
+    let mut api = FakeApi::default();
+    let again = sync::run(&mut conn, &mut api, None, now()).unwrap();
+    assert!(again.new_races.is_empty());
+    let mut tg = FakeNotifier::default();
+    assert_eq!(telegram::notify_pending(&conn, Some(&mut tg), true).unwrap(), 1);
+    assert!(tg.sent[0].starts_with("🏁 *Qatar Grand Prix*"));
+
+    // Run 3: already sent → nothing.
+    let mut tg = FakeNotifier::default();
+    assert_eq!(telegram::notify_pending(&conn, Some(&mut tg), true).unwrap(), 0);
+    assert!(tg.sent.is_empty());
+}
+
+#[test]
+fn failed_send_is_retried_then_dropped() {
+    let (conn, _) = synced_db();
+    let mut down = FakeNotifier {
+        fail: true,
+        ..Default::default()
+    };
+    for _ in 0..3 {
+        assert_eq!(telegram::notify_pending(&conn, Some(&mut down), true).unwrap(), 0);
+    }
+    assert_eq!(down.sent.len(), 3, "tried on three runs");
+    let mut tg = FakeNotifier::default();
+    assert_eq!(telegram::notify_pending(&conn, Some(&mut tg), true).unwrap(), 0, "gave up");
+}
+
+#[test]
 fn no_notify_and_unconfigured_send_nothing() {
-    let (conn, out) = synced_db();
+    let (conn, _) = synced_db();
     let mut tg = FakeNotifier::default();
     assert_eq!(
-        telegram::notify_new_races(&conn, &out.new_races, Some(&mut tg), false).unwrap(),
+        telegram::notify_pending(&conn, Some(&mut tg), false).unwrap(),
         0
     );
     assert!(tg.sent.is_empty());
-    assert_eq!(
-        telegram::notify_new_races(&conn, &out.new_races, None, true).unwrap(),
-        0
-    );
+    // --no-notify drops the queue: a later run does not send it either.
+    assert_eq!(telegram::notify_pending(&conn, Some(&mut tg), true).unwrap(), 0);
+    assert!(tg.sent.is_empty());
+
+    let (conn, _) = synced_db();
+    assert_eq!(telegram::notify_pending(&conn, None, true).unwrap(), 0);
 }
 
 #[test]
