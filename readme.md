@@ -110,7 +110,8 @@ Migrated from Nette/MariaDB on 2026-12-02. On 2026-12-03 the MariaDB `f1` databa
 
 ## Jolpica-F1 caveats
 
-- **Rate limit:** community API (~4 req/s burst, 500/h sustained for anon). f1gen throttles to 300 ms between calls, retries up to 6× and on HTTP 429 waits out `Retry-After` (5–600 s) instead of giving up — giving up used to leave holes in historical results. A regular run makes ~3 requests.
+- **Rate limit:** community API (~4 req/s burst, 500/h sustained for anon). f1gen throttles to 300 ms between calls, retries up to 6× and on HTTP 429 waits out `Retry-After` (5–600 s) — but only within the run's time budget: 3 min for a cron run (well under the 15-min interval; runs never overlap thanks to a `flock` on `$F1_ROOT/.f1gen.lock`), 1 h for an explicit `--year` backfill. A regular run makes ~3 requests.
+- **Outages:** a failed schedule request fails the run (exit 1; the site is still re-rendered from SQLite). Only a *successful but empty* schedule of a season not yet in the DB (new year, calendar not published) falls back to the previous year. Failed result/standings requests count as "no data yet" and are retried on the next run.
 - **Result lag:** classifications usually appear within ~1h of a session. The cron fills gaps on subsequent runs.
 - **No telemetry:** Ergast-style data only (results/standings) — no live timing, weather or race-control feeds.
 - **Synthetic keys:** Ergast has no numeric meeting/session keys, so the sync derives them: `meeting_key = year*100 + round`, `session_key = meeting_key*10 + offset` (Race 0, Qualifying 1, Sprint 2, Sprint Q 3, FP1–3 4–6). Sprint is stored as `session_type='Race'` so its points feed standings.

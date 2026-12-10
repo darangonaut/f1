@@ -21,16 +21,23 @@ struct FakeApi {
     calls: Vec<String>,
     /// Replaces the round 22 race classification (a correction, or an empty answer).
     race_22: Option<Vec<ResultRow>>,
+    /// The schedule request fails (outage after all retries).
+    schedule_fails: bool,
+    /// The API answers with an empty 2026 schedule.
+    schedule_empty: bool,
 }
 
 impl Api for FakeApi {
-    fn schedule(&mut self, year: i32) -> Vec<Race> {
+    fn schedule(&mut self, year: i32) -> anyhow::Result<Vec<Race>> {
         self.calls.push(format!("schedule {year}"));
-        if year == 2026 {
+        if self.schedule_fails {
+            anyhow::bail!("Jolpica request {year}/races failed");
+        }
+        Ok(if year == 2026 && !self.schedule_empty {
             jolpica::parse_schedule(&fixture("schedule_2026.json"))
         } else {
             vec![]
-        }
+        })
     }
     fn race_results(&mut self, year: i32, round: i64) -> Vec<ResultRow> {
         self.calls.push(format!("results {year}/{round}"));
@@ -708,4 +715,50 @@ fn old_results_are_not_rechecked() {
     sync::run(&mut conn, &mut api, None, now() + chrono::Duration::days(10)).unwrap();
     assert!(!api.calls.contains(&"results 2026/22".to_string()));
     assert_eq!(stored_p2(&conn), "russell");
+}
+
+// ---- Jolpica outages ------------------------------------------------------------
+
+#[test]
+fn schedule_outage_fails_the_sync_instead_of_falling_back() {
+    let mut conn = db::open_in_memory().unwrap();
+    let mut api = FakeApi {
+        schedule_fails: true,
+        ..Default::default()
+    };
+    assert!(sync::run(&mut conn, &mut api, None, now()).is_err());
+    assert_eq!(api.calls, vec!["schedule 2026"], "no fallback to 2025 on an outage");
+}
+
+#[test]
+fn empty_new_season_falls_back_to_the_previous_year() {
+    let mut conn = db::open_in_memory().unwrap();
+    let mut api = FakeApi::default();
+    let january = Utc.with_ymd_and_hms(2027, 1, 5, 12, 0, 0).unwrap();
+    let out = sync::run(&mut conn, &mut api, None, january).unwrap();
+    assert_eq!(out.year, 2026);
+    assert_eq!(api.calls[..2], ["schedule 2027", "schedule 2026"]);
+}
+
+#[test]
+fn empty_schedule_for_a_stored_season_is_an_error() {
+    let (mut conn, _) = synced_db();
+    let mut api = FakeApi {
+        schedule_empty: true,
+        ..Default::default()
+    };
+    assert!(sync::run(&mut conn, &mut api, None, now()).is_err());
+    assert_eq!(api.calls, vec!["schedule 2026"]);
+}
+
+#[test]
+fn rate_limit_wait_stays_within_the_budget() {
+    use std::time::Duration;
+    let budget = jolpica::CRON_BUDGET;
+    assert_eq!(jolpica::retry_wait(Some("30"), budget), Some(Duration::from_secs(30)));
+    assert_eq!(jolpica::retry_wait(Some("1"), budget), Some(Duration::from_secs(5)));
+    assert_eq!(jolpica::retry_wait(None, budget), Some(Duration::from_secs(60)));
+    assert_eq!(jolpica::retry_wait(Some("600"), budget), None, "would overrun the cron run");
+    assert_eq!(jolpica::retry_wait(Some("30"), Duration::from_secs(10)), None);
+    assert!(jolpica::CRON_BUDGET < Duration::from_secs(15 * 60 / 2));
 }

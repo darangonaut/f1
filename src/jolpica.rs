@@ -1,9 +1,12 @@
 //! Client for the Jolpica-F1 API (https://api.jolpi.ca/ergast/), the community
 //! successor to Ergast. Throttled to one request per 300 ms with up to six attempts,
-//! waiting out Retry-After on 429; failures degrade to "no data" so a flaky API never
-//! aborts the whole run.
+//! waiting out Retry-After on 429 within a per-run time budget. A failed schedule request is
+//! an error (the run must not mistake an outage for "no season yet"); failed result and
+//! standings requests degrade to "no data" and are retried on the next run.
 
 use std::time::{Duration, Instant};
+
+use anyhow::{Result, bail};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -184,7 +187,9 @@ pub fn parse_constructor_standings(data: &Value) -> Vec<ConstructorStanding> {
 // ---- API abstraction (so the sync can run against fixtures in tests) ------
 
 pub trait Api {
-    fn schedule(&mut self, year: i32) -> Vec<Race>;
+    /// `Ok(vec![])` only for a season the API genuinely has no races for; `Err` when the
+    /// request failed.
+    fn schedule(&mut self, year: i32) -> Result<Vec<Race>>;
     fn race_results(&mut self, year: i32, round: i64) -> Vec<ResultRow>;
     fn sprint_results(&mut self, year: i32, round: i64) -> Vec<ResultRow>;
     fn qualifying_results(&mut self, year: i32, round: i64) -> Vec<ResultRow>;
@@ -201,10 +206,29 @@ pub struct Jolpica {
     last_request: Option<Instant>,
     pub requests: u32,
     standings_round: Option<i64>,
+    /// No request (or retry wait) starts after this instant, so a rate-limited or unreachable
+    /// API cannot stretch a cron run past the next one.
+    deadline: Instant,
+}
+
+/// Time budget of a regular (cron) run: well under the 15-minute cron interval.
+pub const CRON_BUDGET: Duration = Duration::from_secs(180);
+/// Time budget of an explicit `--year` run (a backfill may need to wait out the hourly limit).
+pub const BACKFILL_BUDGET: Duration = Duration::from_secs(3600);
+
+/// Seconds to wait on a 429: Jolpica's `Retry-After` (default 60, 5–600 s), but never past
+/// the run's remaining budget — `None` when the wait would not fit.
+pub fn retry_wait(retry_after: Option<&str>, remaining: Duration) -> Option<Duration> {
+    let wait = retry_after
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(60)
+        .clamp(5, 600);
+    let wait = Duration::from_secs(wait);
+    (wait < remaining).then_some(wait)
 }
 
 impl Jolpica {
-    pub fn new() -> anyhow::Result<Self> {
+    pub fn new(budget: Duration) -> Result<Self> {
         let http = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(10))
             .user_agent("f1.markuska.cz")
@@ -214,6 +238,7 @@ impl Jolpica {
             last_request: None,
             requests: 0,
             standings_round: None,
+            deadline: Instant::now() + budget,
         })
     }
 
@@ -227,34 +252,52 @@ impl Jolpica {
         self.last_request = Some(Instant::now());
     }
 
-    /// GET `{BASE}/{path}/?format=json&limit=100`; `Value::Null` after the attempts run out.
-    /// A 429 waits out Jolpica's `Retry-After` (sustained limit is ~500 requests/hour) instead of
-    /// giving up, so a rate-limited round is never mistaken for "no results yet".
-    fn get(&mut self, path: &str) -> Value {
+    fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    /// Sleep `d` unless it would run past the deadline.
+    fn pause(&self, d: Duration) -> bool {
+        if d >= self.remaining() {
+            return false;
+        }
+        std::thread::sleep(d);
+        true
+    }
+
+    /// GET `{BASE}/{path}/?format=json&limit=100`; an error once the attempts or the run's time
+    /// budget run out. A 429 waits out Jolpica's `Retry-After` (sustained limit is ~500
+    /// requests/hour) as long as the budget allows, so a rate-limited round is not mistaken
+    /// for "no results yet" — and the caller learns the request failed.
+    fn get(&mut self, path: &str) -> Result<Value> {
         let url = format!("{BASE_URL}/{path}/?format=json&limit=100");
-        let mut attempt = 0;
-        while attempt < 6 {
-            attempt += 1;
+        for _ in 0..6 {
+            if self.remaining().is_zero() {
+                break;
+            }
             self.throttle();
             self.requests += 1;
             let resp = match self.http.get(&url).header("Accept", "application/json").send() {
                 Ok(resp) => resp,
                 Err(e) => {
                     eprintln!("[jolpica] {path}: {e}");
-                    std::thread::sleep(Duration::from_secs(2));
+                    if !self.pause(Duration::from_secs(2)) {
+                        break;
+                    }
                     continue;
                 }
             };
             if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                let wait = resp
+                let retry_after = resp
                     .headers()
                     .get(reqwest::header::RETRY_AFTER)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.trim().parse::<u64>().ok())
-                    .unwrap_or(60)
-                    .clamp(5, 600);
-                eprintln!("[jolpica] {path}: 429, waiting {wait}s");
-                std::thread::sleep(Duration::from_secs(wait));
+                    .and_then(|v| v.to_str().ok());
+                let Some(wait) = retry_wait(retry_after, self.remaining()) else {
+                    eprintln!("[jolpica] {path}: 429, Retry-After does not fit the time budget");
+                    break;
+                };
+                eprintln!("[jolpica] {path}: 429, waiting {}s", wait.as_secs());
+                std::thread::sleep(wait);
                 continue;
             }
             match resp
@@ -262,42 +305,52 @@ impl Jolpica {
                 .and_then(|r| r.text())
                 .map(|t| serde_json::from_str::<Value>(&t).unwrap_or(Value::Null))
             {
-                Ok(v) if v.get("MRData").is_some() => return v,
+                Ok(v) if v.get("MRData").is_some() => return Ok(v),
                 Ok(_) => eprintln!("[jolpica] {path}: unexpected payload"),
                 Err(e) => eprintln!("[jolpica] {path}: {e}"),
             }
-            std::thread::sleep(Duration::from_secs(2));
+            if !self.pause(Duration::from_secs(2)) {
+                break;
+            }
         }
-        Value::Null
+        bail!("Jolpica request {path} failed")
+    }
+
+    /// `get` for the optional data: a failure is logged and treated as "no data yet".
+    fn get_or_null(&mut self, path: &str) -> Value {
+        self.get(path).unwrap_or_else(|e| {
+            eprintln!("[jolpica] {e}");
+            Value::Null
+        })
     }
 }
 
 impl Api for Jolpica {
-    fn schedule(&mut self, year: i32) -> Vec<Race> {
-        parse_schedule(&self.get(&format!("{year}/races")))
+    fn schedule(&mut self, year: i32) -> Result<Vec<Race>> {
+        Ok(parse_schedule(&self.get(&format!("{year}/races"))?))
     }
     fn race_results(&mut self, year: i32, round: i64) -> Vec<ResultRow> {
-        parse_results(&self.get(&format!("{year}/{round}/results")), "Results")
+        parse_results(&self.get_or_null(&format!("{year}/{round}/results")), "Results")
     }
     fn sprint_results(&mut self, year: i32, round: i64) -> Vec<ResultRow> {
         parse_results(
-            &self.get(&format!("{year}/{round}/sprint")),
+            &self.get_or_null(&format!("{year}/{round}/sprint")),
             "SprintResults",
         )
     }
     fn qualifying_results(&mut self, year: i32, round: i64) -> Vec<ResultRow> {
         parse_results(
-            &self.get(&format!("{year}/{round}/qualifying")),
+            &self.get_or_null(&format!("{year}/{round}/qualifying")),
             "QualifyingResults",
         )
     }
     fn driver_standings(&mut self, year: i32) -> Vec<DriverStanding> {
-        let data = self.get(&format!("{year}/driverStandings"));
+        let data = self.get_or_null(&format!("{year}/driverStandings"));
         self.standings_round = parse_standings_round(&data);
         parse_driver_standings(&data)
     }
     fn constructor_standings(&mut self, year: i32) -> Vec<ConstructorStanding> {
-        parse_constructor_standings(&self.get(&format!("{year}/constructorStandings")))
+        parse_constructor_standings(&self.get_or_null(&format!("{year}/constructorStandings")))
     }
     fn standings_round(&self) -> Option<i64> {
         self.standings_round

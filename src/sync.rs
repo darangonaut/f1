@@ -5,7 +5,7 @@
 //! results are re-checked (stewards' penalties, FIA corrections); a correction rewrites
 //! them silently, and an empty answer never removes what is stored.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::{DateTime, Datelike, NaiveDateTime, TimeZone, Utc};
 use rusqlite::{Connection, params};
 
@@ -194,12 +194,20 @@ pub fn run(
     println!("[sync] year={year}");
 
     // At season start the current year has no schedule yet → fall back, but only for the
-    // implicit (cron) case; an explicit year must never silently retarget.
-    let mut races = api.schedule(year);
+    // implicit (cron) case; an explicit year must never silently retarget. A failed request is
+    // an error, not an empty season, and a season already in the DB never "disappears".
+    let mut races = api.schedule(year)?;
     if races.is_empty() && explicit_year.is_none() {
+        let stored: i64 =
+            conn.query_row("SELECT COUNT(*) FROM meetings WHERE year = ?", [year], |r| {
+                r.get(0)
+            })?;
+        if stored > 0 {
+            bail!("Jolpica returned no races for {year}, but {stored} meetings are stored");
+        }
         println!("[sync] no races for {year}, trying previous year");
         year -= 1;
-        races = api.schedule(year);
+        races = api.schedule(year)?;
     }
     println!("[sync] fetched {} races", races.len());
 

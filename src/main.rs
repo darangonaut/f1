@@ -77,29 +77,47 @@ fn run() -> Result<()> {
     let mut conn = db::open(&cfg.db)?;
 
     let mut synced_year = None;
+    let mut sync_error = None;
     if args.sync {
         rustls::crypto::ring::default_provider()
             .install_default()
             .map_err(|_| anyhow::anyhow!("rustls provider already installed"))?;
-        let mut api = jolpica::Jolpica::new()?;
-        let outcome = sync::run(&mut conn, &mut api, args.year, now)?;
-        let mut tg =
-            telegram::Telegram::from_config(cfg.telegram_token.clone(), cfg.telegram_chat.clone())?;
-        telegram::notify_new_races(
-            &conn,
-            &outcome.new_races,
-            tg.as_mut().map(|t| t as &mut dyn telegram::Notifier),
-            args.notify,
-        )?;
+        // A cron run must finish well before the next one; an explicit backfill may wait longer.
+        let budget = if args.year.is_some() {
+            jolpica::BACKFILL_BUDGET
+        } else {
+            jolpica::CRON_BUDGET
+        };
+        let mut api = jolpica::Jolpica::new(budget)?;
+        match sync::run(&mut conn, &mut api, args.year, now) {
+            Ok(outcome) => {
+                let mut tg = telegram::Telegram::from_config(
+                    cfg.telegram_token.clone(),
+                    cfg.telegram_chat.clone(),
+                )?;
+                telegram::notify_new_races(
+                    &conn,
+                    &outcome.new_races,
+                    tg.as_mut().map(|t| t as &mut dyn telegram::Notifier),
+                    args.notify,
+                )?;
+                synced_year = Some(outcome.year as i64);
+            }
+            // The pages are still re-rendered from what is stored (countdowns, "next" markers),
+            // but the run fails so the outage shows up in the log and the exit code.
+            Err(e) => sync_error = Some(e),
+        }
         println!(
             "[sync] {} API requests, {:.1}s",
             api.requests,
             started.elapsed().as_secs_f64()
         );
-        synced_year = Some(outcome.year as i64);
     }
 
     generate(&cfg, &conn, args.full, synced_year)?;
+    if let Some(e) = sync_error {
+        return Err(e.context("sync failed, site re-rendered from stored data"));
+    }
     println!("[f1gen] total {:.2}s", started.elapsed().as_secs_f64());
     Ok(())
 }
