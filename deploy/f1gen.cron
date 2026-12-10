@@ -1,2 +1,4 @@
 # /etc/cron.d/f1gen — sync F1 data + regenerate the static site every 15 minutes
 */15 * * * * f1 /var/www/f1/gen/f1gen --config /var/www/f1/gen/f1gen.env >> /var/log/f1-sync.log 2>&1
+# daily SQLite backup (VACUUM INTO) to /var/www/f1/data/backup/f1-YYYY-MM-DD.sqlite, newest 14 kept
+40 3 * * * f1 /var/www/f1/gen/f1gen --config /var/www/f1/gen/f1gen.env --backup /var/www/f1/data/backup >> /var/log/f1-sync.log 2>&1

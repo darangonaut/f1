@@ -10,12 +10,17 @@ use chrono::Utc;
 use f1gen::{config::Config, db, jolpica, render, site, sync, telegram};
 
 const USAGE: &str = "usage: f1gen [--full] [--no-sync] [--no-notify] [--year YYYY] [--config FILE]
+       f1gen --backup DIR [--config FILE]
 
   --full        rebuild every page into a fresh release and swap it in
   --no-sync     skip the Jolpica sync (render only)
   --no-notify   import results without sending Telegram messages
   --year YYYY   sync a specific season (default: current, falls back to previous)
-  --config FILE env file with F1_ROOT, F1_DB, F1_PUBLIC, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID";
+  --config FILE env file with F1_ROOT, F1_DB, F1_PUBLIC, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+  --backup DIR  only copy the database to DIR/f1-YYYY-MM-DD.sqlite, keep the newest 14";
+
+/// Daily backups kept by `--backup`.
+const BACKUPS_KEPT: usize = 14;
 
 struct Args {
     full: bool,
@@ -23,6 +28,7 @@ struct Args {
     notify: bool,
     year: Option<i32>,
     config: Option<PathBuf>,
+    backup: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args> {
@@ -32,6 +38,7 @@ fn parse_args() -> Result<Args> {
         notify: true,
         year: None,
         config: None,
+        backup: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -41,6 +48,7 @@ fn parse_args() -> Result<Args> {
             "--no-notify" => a.notify = false,
             "--year" => a.year = Some(it.next().context("--year needs a value")?.parse()?),
             "--config" => a.config = Some(it.next().context("--config needs a value")?.into()),
+            "--backup" => a.backup = Some(it.next().context("--backup needs a value")?.into()),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -63,6 +71,14 @@ fn run() -> Result<()> {
     let cfg = Config::load(args.config.as_deref())?;
     let started = Instant::now();
     let now = Utc::now();
+
+    if let Some(dir) = &args.backup {
+        let conn = db::open(&cfg.db)?;
+        let local_day = now.with_timezone(&f1gen::util::LOCAL_TZ).date_naive();
+        let path = db::backup(&conn, dir, local_day, BACKUPS_KEPT)?;
+        println!("[backup] {} ({:.2}s)", path.display(), started.elapsed().as_secs_f64());
+        return Ok(());
+    }
 
     std::fs::create_dir_all(&cfg.root)?;
     let lock = std::fs::File::create(cfg.root.join(".f1gen.lock"))?;

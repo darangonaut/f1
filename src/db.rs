@@ -47,6 +47,38 @@ fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Consistent copy of the database (`VACUUM INTO`, safe next to a running sync thanks to WAL)
+/// as `<dir>/f1-<date>.sqlite`; a second backup on the same day replaces the first. Afterwards
+/// only the newest `keep` backups are kept. Returns the path written.
+pub fn backup(
+    conn: &Connection,
+    dir: &Path,
+    date: chrono::NaiveDate,
+    keep: usize,
+) -> Result<std::path::PathBuf> {
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    let target = dir.join(format!("f1-{}.sqlite", date.format("%Y-%m-%d")));
+    let tmp = dir.join(".f1-backup.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    conn.execute("VACUUM INTO ?", [tmp.to_string_lossy()])
+        .context("VACUUM INTO")?;
+    std::fs::rename(&tmp, &target)?;
+
+    let is_backup = |n: &str| {
+        n.len() == "f1-YYYY-MM-DD.sqlite".len() && n.starts_with("f1-") && n.ends_with(".sqlite")
+    };
+    let mut names: Vec<String> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| is_backup(n))
+        .collect();
+    names.sort();
+    let excess = names.len().saturating_sub(keep);
+    for old in &names[..excess] {
+        std::fs::remove_file(dir.join(old))?;
+    }
+    Ok(target)
+}
+
 pub fn get_state(conn: &Connection, key: &str) -> Result<Option<String>> {
     let mut stmt = conn.prepare_cached("SELECT value FROM gen_state WHERE key = ?")?;
     let mut rows = stmt.query([key])?;

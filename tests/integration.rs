@@ -900,3 +900,32 @@ fn driver_without_sprint_has_no_sprint_column() {
     assert!(!d.contains("Šprint</th>"));
     assert!(!d.contains("vrátane šprintu"));
 }
+
+#[test]
+fn backup_copies_the_db_and_keeps_the_newest() {
+    let (conn, _) = synced_db();
+    let dir = tmpdir("backup");
+    fs::write(dir.join("unrelated.txt"), "x").unwrap();
+    let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+    for d in 1..=4 {
+        db::backup(&conn, &dir, day(d), 2).unwrap();
+    }
+    // Same day again replaces that day's file.
+    let p = db::backup(&conn, &dir, day(4), 2).unwrap();
+    assert!(p.ends_with("f1-2026-12-04.sqlite"));
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["f1-2026-12-03.sqlite", "f1-2026-12-04.sqlite", "unrelated.txt"]);
+
+    let count = |c: &rusqlite::Connection| -> i64 {
+        c.query_row("SELECT COUNT(*) FROM session_results", [], |r| r.get(0))
+            .unwrap()
+    };
+    let copy = rusqlite::Connection::open(&p).unwrap();
+    assert!(count(&conn) > 0);
+    assert_eq!(count(&copy), count(&conn));
+    let _ = fs::remove_dir_all(&dir);
+}

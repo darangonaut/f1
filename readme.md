@@ -67,7 +67,11 @@ cron */15 ─► f1gen ─► Jolpica-F1 API ─► SQLite
 
 ```bash
 f1gen [--full] [--no-sync] [--no-notify] [--year YYYY] [--config FILE]
+f1gen --backup DIR [--config FILE]     # copy the DB to DIR/f1-YYYY-MM-DD.sqlite, keep 14
 ```
+
+Restore: stop cron (or wait for a run to finish), `cp backup/f1-<date>.sqlite f1.sqlite`
+as user `f1`, remove stale `f1.sqlite-wal`/`-shm`, then `f1gen --no-sync --full`.
 
 Configuration (env vars or `--config` env file): `F1_ROOT` (site root with `site` symlink
 and `releases/`), `F1_DB`, `F1_PUBLIC` (static assets to copy), `TELEGRAM_BOT_TOKEN`,
@@ -94,8 +98,12 @@ python3 -m http.server -d /tmp/f1/site 8000          # (no SSI footer locally)
 | `/var/www/f1/gen/public/` | Vite build + favicon etc. |
 | `/var/www/f1/data/f1.sqlite` | data |
 | `/var/www/f1/static/site` → `releases/<stamp>` | nginx root |
-| `/etc/cron.d/f1gen` | `*/15` run as user `f1`, log in `/var/log/f1-sync.log` |
+| `/etc/cron.d/f1gen` | `*/15` run as user `f1`, log in `/var/log/f1-sync.log`; daily 03:40 backup (see `deploy/f1gen.cron`) |
+| `/var/www/f1/data/backup/` | `f1gen --backup DIR`: `VACUUM INTO` copy `f1-YYYY-MM-DD.sqlite`, newest 14 kept (same disk — guards against a bad sync/migration, not disk loss) |
 | `/etc/nginx/sites-available/f1.markuska.cz` | see `deploy/nginx-f1.markuska.cz.conf` |
+
+The cron file is not installed by the deploy script: after changing `deploy/f1gen.cron`, run
+`sudo install -m 644 deploy/f1gen.cron /etc/cron.d/f1gen` on the server.
 
 Deploy: `bin/deploy.sh` (tests, cross-compiles for glibc 2.39, builds assets, rsyncs,
 regenerates the site — template/asset changes trigger a full rebuild — and smoke-tests).
