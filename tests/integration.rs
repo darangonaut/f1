@@ -819,3 +819,84 @@ fn half_points_are_not_truncated() {
     let d = renderer().driver(&conn, "antonelli", None, now()).unwrap().unwrap();
     assert!(d.contains(">387,5<"), "web keeps the half point");
 }
+
+// ---- sprint points ------------------------------------------------------------
+
+/// Round 22 made a sprint weekend: Russell 1st (8), Antonelli 2nd (7).
+fn with_sprint_22() -> rusqlite::Connection {
+    let (conn, _) = synced_db();
+    conn.execute(
+        "INSERT INTO sessions (session_key, meeting_key, session_name, session_type, date_start, date_end, fetched_at)
+         VALUES (2026222, 202622, 'Sprint', 'Race', '2026-11-28T14:00:00+00:00', '2026-11-28T15:00:00+00:00', '2026-12-02 12:00:00')",
+        [],
+    )
+    .unwrap();
+    for (driver, pos, pts) in [("russell", 1, 8.0), ("antonelli", 2, 7.0)] {
+        conn.execute(
+            "INSERT INTO session_results (session_key, driver_id, constructor_id, position, points, fetched_at)
+             VALUES (2026222, ?1, 'mercedes', ?2, ?3, '2026-12-02 12:00:00')",
+            rusqlite::params![driver, pos, pts],
+        )
+        .unwrap();
+    }
+    conn
+}
+
+fn race_points(conn: &rusqlite::Connection, driver: &str) -> f64 {
+    conn.query_row(
+        "SELECT points FROM session_results WHERE session_key = 2026220 AND driver_id = ?",
+        [driver],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn driver_table_counts_sprint_points() {
+    let conn = with_sprint_22();
+    let race = race_points(&conn, "antonelli");
+    let rows = db::driver_season(&conn, "antonelli", 2026).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(db::float(&rows[0], "points"), Some(race + 7.0));
+    assert_eq!(db::int(&rows[0], "sprint_pos"), Some(2));
+
+    let d = renderer().driver(&conn, "antonelli", None, now()).unwrap().unwrap();
+    assert!(d.contains("Šprint</th>"));
+    let cell = format!(
+        r#"<td class="num" title="pretek {} + šprint 7">{}</td>"#,
+        race,
+        race + 7.0
+    );
+    assert!(d.contains(&cell), "{cell}");
+    assert!(d.contains("vrátane šprintu"));
+
+    // A weekend with only the sprint run so far still shows its points.
+    conn.execute("DELETE FROM session_results WHERE session_key = 2026220", []).unwrap();
+    let rows = db::driver_season(&conn, "antonelli", 2026).unwrap();
+    assert_eq!(db::float(&rows[0], "points"), Some(7.0));
+}
+
+#[test]
+fn constructor_table_counts_sprint_points() {
+    let conn = with_sprint_22();
+    let race = race_points(&conn, "antonelli") + race_points(&conn, "russell");
+    let c = renderer()
+        .constructor(&conn, "mercedes", Some(2026), now())
+        .unwrap()
+        .unwrap();
+    let cell = format!(
+        r#"<td class="num" title="pretek {} + šprint 15">{}</td>"#,
+        race,
+        race + 15.0
+    );
+    assert!(c.contains(&cell), "{cell}");
+    assert!(c.contains("Šprint: "));
+}
+
+#[test]
+fn driver_without_sprint_has_no_sprint_column() {
+    let (conn, _) = synced_db();
+    let d = renderer().driver(&conn, "antonelli", None, now()).unwrap().unwrap();
+    assert!(!d.contains("Šprint</th>"));
+    assert!(!d.contains("vrátane šprintu"));
+}

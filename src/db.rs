@@ -287,18 +287,23 @@ pub fn constructor_drivers(conn: &Connection, constructor_id: &str, year: i64) -
     )
 }
 
+/// Per-meeting results of a constructor's drivers in the points-scoring sessions: the main
+/// Race and the Sprint (`session` tells them apart), so the per-round points add up to the
+/// championship total.
 pub fn constructor_season(conn: &Connection, constructor_id: &str, year: i64) -> Result<Vec<Row>> {
     query(
         conn,
-        "SELECT m.meeting_key, m.meeting_name, m.date_start,
+        "SELECT m.meeting_key, m.meeting_name, m.date_start, s.session_name AS session,
                 sr.driver_id, d.full_name, d.name_acronym, d.driver_number,
                 sr.position, sr.points, sr.dnf, sr.dns, sr.dsq
          FROM meetings m
-         JOIN sessions s ON s.meeting_key = m.meeting_key AND s.session_type = 'Race' AND s.session_name = 'Race'
+         JOIN sessions s ON s.meeting_key = m.meeting_key AND s.session_type = 'Race'
+                        AND s.session_name IN ('Race', 'Sprint')
          JOIN session_results sr ON sr.session_key = s.session_key AND sr.constructor_id = ?1
          LEFT JOIN drivers d ON d.driver_id = sr.driver_id AND d.year = m.year
          WHERE m.year = ?2
-         ORDER BY m.date_start ASC, CASE WHEN sr.position IS NULL THEN 999 ELSE sr.position END ASC, sr.driver_id",
+         ORDER BY m.date_start ASC, m.meeting_key ASC, s.session_key ASC,
+                  CASE WHEN sr.position IS NULL THEN 999 ELSE sr.position END ASC, sr.driver_id",
         (constructor_id, year),
     )
 }
@@ -311,19 +316,27 @@ pub fn driver(conn: &Connection, driver_id: &str, year: i64) -> Result<Option<Ro
     )
 }
 
+/// A driver's weekends: qualifying, sprint and race result. `points` is the weekend's total
+/// (race + sprint), so the column adds up to the championship total.
 pub fn driver_season(conn: &Connection, driver_id: &str, year: i64) -> Result<Vec<Row>> {
     query(
         conn,
         "SELECT m.meeting_key, m.meeting_name, m.country_code, m.date_start,
                 q.position AS quali_pos,
                 race.position AS race_pos, race.points AS race_points,
-                race.dnf, race.dns, race.dsq
+                race.dnf, race.dns, race.dsq,
+                sprint.position AS sprint_pos, sprint.points AS sprint_points,
+                sprint.dnf AS sprint_dnf, sprint.dns AS sprint_dns, sprint.dsq AS sprint_dsq,
+                CASE WHEN race.points IS NULL AND sprint.points IS NULL THEN NULL
+                     ELSE COALESCE(race.points, 0) + COALESCE(sprint.points, 0) END AS points
          FROM meetings m
-         JOIN sessions rs ON rs.meeting_key = m.meeting_key AND rs.session_type = 'Race' AND rs.session_name = 'Race'
-         JOIN session_results race ON race.session_key = rs.session_key AND race.driver_id = ?1
+         LEFT JOIN sessions rs ON rs.meeting_key = m.meeting_key AND rs.session_type = 'Race' AND rs.session_name = 'Race'
+         LEFT JOIN session_results race ON race.session_key = rs.session_key AND race.driver_id = ?1
+         LEFT JOIN sessions ss ON ss.meeting_key = m.meeting_key AND ss.session_type = 'Race' AND ss.session_name = 'Sprint'
+         LEFT JOIN session_results sprint ON sprint.session_key = ss.session_key AND sprint.driver_id = ?1
          LEFT JOIN sessions qs ON qs.meeting_key = m.meeting_key AND qs.session_name = 'Qualifying'
          LEFT JOIN session_results q ON q.session_key = qs.session_key AND q.driver_id = ?1
-         WHERE m.year = ?2
+         WHERE m.year = ?2 AND (race.driver_id IS NOT NULL OR sprint.driver_id IS NOT NULL)
          ORDER BY m.date_start ASC, m.meeting_key ASC",
         (driver_id, year),
     )

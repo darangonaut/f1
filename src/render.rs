@@ -309,6 +309,7 @@ impl Renderer {
         };
         let st = db::driver_season_stats(conn, id, year)?;
         let nav = year_nav_of(db::driver_seasons(conn, id)?, year);
+        let season = db::driver_season(conn, id, year)?;
         let ctx = json!({
             "nav": nav,
             "year": year,
@@ -318,7 +319,9 @@ impl Renderer {
                 "podiums": st.podiums, "poles": st.poles, "best_finish": st.best_finish,
                 "raced_rounds": st.raced_rounds, "quali_rounds": st.quali_rounds,
             },
-            "season": db::driver_season(conn, id, year)?,
+            // A sprint result row exists (Ergast gives every classified driver a points value).
+            "has_sprint": season.iter().any(|r| db::float(r, "sprint_points").is_some()),
+            "season": season,
             "rank": st.position,
         });
         self.render("driver.html", None, true, ctx).map(Some)
@@ -353,15 +356,26 @@ impl Renderer {
                         r.get("meeting_name").cloned().unwrap_or(Json::Null),
                     );
                     g.insert("points".into(), json!(0.0));
+                    g.insert("sprint_points".into(), json!(0.0));
                     g.insert("drivers".into(), json!([]));
+                    g.insert("sprint".into(), json!([]));
                     season.push(g);
                     season.len() - 1
                 }
             };
             let g = &mut season[idx];
+            // Points of both sessions add up (the championship total counts sprints too);
+            // the positions are listed per session.
             let total = g["points"].as_f64().unwrap_or(0.0) + pts;
             g.insert("points".into(), json!(total));
-            if let Some(Json::Array(ds)) = g.get_mut("drivers") {
+            let list = if db::text(&r, "session") == Some("Sprint") {
+                let sp = g["sprint_points"].as_f64().unwrap_or(0.0) + pts;
+                g.insert("sprint_points".into(), json!(sp));
+                "sprint"
+            } else {
+                "drivers"
+            };
+            if let Some(Json::Array(ds)) = g.get_mut(list) {
                 ds.push(Json::Object(r));
             }
         }

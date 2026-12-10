@@ -119,7 +119,7 @@ Migrated from Nette/MariaDB on 2026-12-02. On 2026-12-03 the MariaDB `f1` databa
 - **Outages:** a failed schedule request fails the run (exit 1; the site is still re-rendered from SQLite). Only a *successful but empty* schedule of a season not yet in the DB (new year, calendar not published) falls back to the previous year. Failed result/standings requests count as "no data yet" and are retried on the next run.
 - **Result lag:** classifications usually appear within ~1h of a session. The cron fills gaps on subsequent runs.
 - **No telemetry:** Ergast-style data only (results/standings) — no live timing, weather or race-control feeds.
-- **Synthetic keys:** Ergast has no numeric meeting/session keys, so the sync derives them: `meeting_key = year*100 + round`, `session_key = meeting_key*10 + offset` (Race 0, Qualifying 1, Sprint 2, Sprint Q 3, FP1–3 4–6). Sprint is stored as `session_type='Race'` so its points feed standings.
+- **Synthetic keys:** Ergast has no numeric meeting/session keys, so the sync derives them: `meeting_key = year*100 + round`, `session_key = meeting_key*10 + offset` (Race 0, Qualifying 1, Sprint 2, Sprint Q 3, FP1–3 4–6). Sprint is stored as `session_type='Race'`, `session_name='Sprint'`; the driver/constructor tables add its points to the weekend (official standings come from Jolpica's standings endpoints, so in dropped-scores seasons before 1991 the per-race sum can exceed the total).
 - **Endpoints used:**
   - `/{year}/races` — schedule + per-weekend session times
   - `/{year}/{round}/results` — race classification
@@ -132,7 +132,7 @@ Migrated from Nette/MariaDB on 2026-12-02. On 2026-12-03 the MariaDB `f1` databa
 - [x] Constructor detail page
 - [x] Historical seasons selector
 - [ ] Live timing widget during race weekends (auto-refresh while session is active)
-- [ ] Sprint points separated from main race points in standings
+- [x] Sprint points on driver/constructor pages — the per-race table shows the weekend total (race + sprint, breakdown in the cell's tooltip; sprint position as its own column on the driver page, a "Šprint:" line on the constructor page), so it adds up to the season total
 - [ ] Fastest lap / pole position bonus tracking
 - [ ] RSS feed of race results
 
