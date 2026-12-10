@@ -37,10 +37,10 @@ CREATE TABLE IF NOT EXISTS drivers (
     driver_number INTEGER,
     full_name VARCHAR(120),
     name_acronym VARCHAR(10),
-    country_code VARCHAR(8),
+    country_code VARCHAR(8),       -- unused (Ergast has no driver nationality code); always NULL
     constructor_id VARCHAR(64),
     team_name VARCHAR(80),
-    team_colour VARCHAR(10),
+    team_colour VARCHAR(10),       -- unused (colours come from src/teams.rs); always NULL
     fetched_at VARCHAR(32) NOT NULL,
     PRIMARY KEY (driver_id, year)
 );

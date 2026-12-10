@@ -418,12 +418,12 @@ pub fn run(
                 .trim()
                 .to_string();
                 tx.execute(
-                    "INSERT INTO drivers (driver_id, year, driver_number, full_name, name_acronym, country_code,
-                        constructor_id, team_name, team_colour, fetched_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, NULL, ?8)
+                    "INSERT INTO drivers (driver_id, year, driver_number, full_name, name_acronym,
+                        constructor_id, team_name, fetched_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT(driver_id, year) DO UPDATE SET driver_number = excluded.driver_number,
-                        full_name = excluded.full_name, name_acronym = excluded.name_acronym, country_code = NULL,
-                        constructor_id = excluded.constructor_id, team_name = excluded.team_name, team_colour = NULL,
+                        full_name = excluded.full_name, name_acronym = excluded.name_acronym,
+                        constructor_id = excluded.constructor_id, team_name = excluded.team_name,
                         fetched_at = excluded.fetched_at",
                     params![
                         driver_id,
