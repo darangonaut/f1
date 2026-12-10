@@ -150,12 +150,8 @@ pub fn country_code(country: Option<&str>) -> Option<String> {
         "Germany" => "GER",
         "Russia" => "RUS",
         "Vietnam" => "VIE",
-        // strtoupper(substr($country, 0, 3)) — byte based, like PHP
-        other => {
-            return Some(
-                String::from_utf8_lossy(&other.as_bytes()[..other.len().min(3)]).to_uppercase(),
-            );
-        }
+        // First three characters (not bytes: "Österreich" must not be cut inside "Ö").
+        other => return Some(other.chars().take(3).collect::<String>().to_uppercase()),
     };
     Some(code.to_string())
 }

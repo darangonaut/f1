@@ -663,6 +663,9 @@ fn php_helpers() {
         sync::country_code(Some("Abu Dhabi")).as_deref(),
         Some("ABU")
     );
+    assert_eq!(sync::country_code(Some("Österreich")).as_deref(), Some("ÖST"));
+    assert_eq!(sync::country_code(Some("Éire")).as_deref(), Some("ÉIR"));
+    assert_eq!(sync::country_code(Some("Ål")).as_deref(), Some("ÅL"));
 }
 
 #[test]
