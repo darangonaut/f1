@@ -63,7 +63,7 @@
 					{% if c.team_name %}<span class="text-muted"> · {{ c.team_name }}</span>{% endif %}
 				</td>
 				<td class="num">{{ c.wins }}</td>
-				<td class="num font-semibold">{{ c.total_points|num0 }}</td>
+				<td class="num font-semibold">{{ c.total_points|pts }}</td>
 				<td class="hidden sm:table-cell pl-6">
 					{% if c.constructor_id %}<span class="flex items-center gap-3">{{ m.swatch(c.constructor_id) }}<a href="/constructor/{{ c.constructor_id }}/{{ c.year }}">{{ c.constructor_name }}</a></span>{% else %}<span class="text-muted">—</span>{% endif %}
 				</td>

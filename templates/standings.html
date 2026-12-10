@@ -45,7 +45,7 @@
 				<td class="hidden sm:table-cell text-muted">{{ d.team_name }}</td>
 				<td class="num {{ '' if (d.wins or 0) > 0 else 'text-muted' }}">{{ d.wins }}</td>
 				<td class="num {{ '' if (d.podiums or 0) > 0 else 'text-muted' }}">{{ d.podiums }}</td>
-				<td class="num font-semibold">{{ d.total_points|num0 }}</td>
+				<td class="num font-semibold">{{ d.total_points|pts }}</td>
 			</tr>
 		{% endfor %}
 		</tbody>
@@ -76,7 +76,7 @@
 				<td><span class="flex items-center gap-3">{{ m.swatch(c.constructor_id) }}<a href="/constructor/{{ c.constructor_id }}/{{ year }}" class="{{ 'font-bold' if rank == 1 else 'font-medium' }}">{{ c.team_name }}</a></span></td>
 				<td class="num {{ '' if (c.wins or 0) > 0 else 'text-muted' }}">{{ c.wins }}</td>
 				<td class="num {{ '' if (c.podiums or 0) > 0 else 'text-muted' }}">{{ c.podiums }}</td>
-				<td class="num font-semibold">{{ c.total_points|num0 }}</td>
+				<td class="num font-semibold">{{ c.total_points|pts }}</td>
 			</tr>
 		{% endfor %}
 		</tbody>

@@ -57,7 +57,7 @@
 						</span>
 					</td>
 					<td class="hidden sm:table-cell text-muted">{{ row.driver.team_name if row.driver else '' }}</td>
-					{% if is_race %}<td class="num">{% if row.points is not none and row.points > 0 %}{{ row.points|num0 }}{% endif %}</td>{% endif %}
+					{% if is_race %}<td class="num">{% if row.points is not none and row.points > 0 %}{{ row.points|pts }}{% endif %}</td>{% endif %}
 					<td class="num text-sm text-muted">
 						{% if row.dnf %}DNF
 						{% elif row.dns %}DNS

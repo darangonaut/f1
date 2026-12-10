@@ -631,9 +631,11 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
 
 #[test]
 fn php_helpers() {
-    assert_eq!(util::number0(12.5), "13");
-    assert_eq!(util::number0(0.4), "0");
-    assert_eq!(util::number0(437.0), "437");
+    assert_eq!(util::points(12.5, ','), "12,5");
+    assert_eq!(util::points(0.5, '.'), "0.5");
+    assert_eq!(util::points(437.0, ','), "437");
+    assert_eq!(util::points(0.0, ','), "0");
+    assert_eq!(util::points(395.50000000001, ','), "395,5");
     assert_eq!(util::php_int("12"), 12);
     assert_eq!(util::php_int("x"), 0);
     assert_eq!(util::php_float("3.5"), 3.5);
@@ -799,4 +801,18 @@ fn rate_limit_wait_stays_within_the_budget() {
     assert_eq!(jolpica::retry_wait(Some("600"), budget), None, "would overrun the cron run");
     assert_eq!(jolpica::retry_wait(Some("30"), Duration::from_secs(10)), None);
     assert!(jolpica::CRON_BUDGET < Duration::from_secs(15 * 60 / 2));
+}
+
+#[test]
+fn half_points_are_not_truncated() {
+    let mut ev = synced_db().1.new_races.remove(0);
+    ev.results[0].points = Some(12.5);
+    let msg = telegram::race_message(&ev, &Default::default());
+    assert!(msg.contains("\\(12\\.5 pts\\)"), "{msg}");
+
+    let (conn, _) = synced_db();
+    conn.execute("UPDATE driver_standings SET points = 387.5 WHERE driver_id = 'antonelli'", [])
+        .unwrap();
+    let d = renderer().driver(&conn, "antonelli", None, now()).unwrap().unwrap();
+    assert!(d.contains(">387,5<"), "web keeps the half point");
 }

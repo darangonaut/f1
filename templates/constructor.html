@@ -10,7 +10,7 @@
 <p class="mt-4 text-[17px] text-muted">Sezóna {{ year }}</p>
 
 <dl class="mt-10 grid grid-cols-4 gap-x-4">
-	{% for label, value in [('Poradie', constructor.rank), ('Body', constructor.total_points|num0), ('Výhry', constructor.wins), ('Pódiá', constructor.podiums)] %}
+	{% for label, value in [('Poradie', constructor.rank), ('Body', constructor.total_points|pts), ('Výhry', constructor.wins), ('Pódiá', constructor.podiums)] %}
 		<div class="flex flex-col-reverse gap-1">
 			<dt class="text-[13px] text-muted">{{ label }}</dt>
 			<dd class="display text-[40px] m-0">{{ value }}</dd>
@@ -24,7 +24,7 @@
 	{% for d in drivers %}
 		<tr>
 			<td><a href="/driver/{{ d.driver_id }}/{{ year }}" class="font-medium">{{ d.full_name|nn(d.driver_id) }}</a></td>
-			<td class="num text-muted">{% if (d.wins or 0) > 0 %}{{ d.wins }} {{ 'výhra' if d.wins == 1 else ('výhry' if d.wins <= 4 else 'výhier') }} · {% endif %}{% if (d.podiums or 0) > 0 %}{{ d.podiums }} {{ 'pódium' if d.podiums == 1 else ('pódiá' if d.podiums <= 4 else 'pódií') }} · {% endif %}<span class="text-ink font-semibold">{{ d.total_points|num0 }} b.</span></td>
+			<td class="num text-muted">{% if (d.wins or 0) > 0 %}{{ d.wins }} {{ 'výhra' if d.wins == 1 else ('výhry' if d.wins <= 4 else 'výhier') }} · {% endif %}{% if (d.podiums or 0) > 0 %}{{ d.podiums }} {{ 'pódium' if d.podiums == 1 else ('pódiá' if d.podiums <= 4 else 'pódií') }} · {% endif %}<span class="text-ink font-semibold">{{ d.total_points|pts }} b.</span></td>
 		</tr>
 	{% endfor %}
 	</tbody>
@@ -51,7 +51,7 @@
 						<span class="inline-block mr-4 whitespace-nowrap"><span class="text-muted">{{ dr.name_acronym|nn(dr.full_name|nn(dr.driver_id)) }}</span> {% if dr.dnf %}DNF{% elif dr.dns %}DNS{% elif dr.dsq %}DSQ{% else %}{{ dr.position|nn('—') }}.{% endif %}</span>
 					{% endfor %}
 				</td>
-				<td class="num">{% if gp.points > 0 %}{{ gp.points|num0 }}{% endif %}</td>
+				<td class="num">{% if gp.points > 0 %}{{ gp.points|pts }}{% endif %}</td>
 			</tr>
 		{% endfor %}
 		</tbody>

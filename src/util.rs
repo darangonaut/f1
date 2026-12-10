@@ -1,4 +1,4 @@
-//! Small PHP-compatible helpers (casts, date formatting, number_format).
+//! Small PHP-compatible helpers (casts, date formatting) and number formatting.
 
 use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
@@ -44,13 +44,14 @@ pub fn php_float(s: &str) -> f64 {
     numeric_prefix(s, true).parse::<f64>().unwrap_or(0.0)
 }
 
-/// `number_format($n, 0, '', '')` — rounds half away from zero, no separators.
-pub fn number0(n: f64) -> String {
-    let r = n.round();
-    if r == 0.0 {
-        "0".to_string()
-    } else {
+/// Championship points: whole numbers without decimals, half points (shortened races,
+/// shared drives) kept — `12.5` → `12{sep}5`. Rounded to two decimals against float noise.
+pub fn points(n: f64, decimal_sep: char) -> String {
+    let r = (n * 100.0).round() / 100.0;
+    if r.fract() == 0.0 {
         format!("{}", r as i64)
+    } else {
+        r.to_string().replace('.', &decimal_sep.to_string())
     }
 }
 

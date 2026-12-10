@@ -13,7 +13,7 @@
 </p>
 
 <dl class="mt-10 grid grid-cols-3 sm:grid-cols-6 gap-y-6 gap-x-4">
-	{% for label, value in [('Poradie', rank|nn('—')), ('Body', stats.total_points|num0), ('Výhry', stats.wins), ('Pódiá', stats.podiums), ('1. v kvalifikácii', stats.poles|nn('—')), ('Najlepšie', stats.best_finish|nn('—'))] %}
+	{% for label, value in [('Poradie', rank|nn('—')), ('Body', stats.total_points|pts), ('Výhry', stats.wins), ('Pódiá', stats.podiums), ('1. v kvalifikácii', stats.poles|nn('—')), ('Najlepšie', stats.best_finish|nn('—'))] %}
 		<div class="flex flex-col-reverse gap-1">
 			<dt class="text-[13px] text-muted">{{ label }}</dt>
 			<dd class="display text-[40px] m-0">{{ value }}</dd>
@@ -49,7 +49,7 @@
 					{% elif r.dsq %}<span class="text-muted">DSQ</span>
 					{% else %}{{ pos|nn('—') }}{% endif %}
 				</td>
-				<td class="num">{% if r.race_points is not none and r.race_points > 0 %}{{ r.race_points|num0 }}{% endif %}</td>
+				<td class="num">{% if r.race_points is not none and r.race_points > 0 %}{{ r.race_points|pts }}{% endif %}</td>
 			</tr>
 		{% endfor %}
 		</tbody>

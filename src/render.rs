@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use serde_json::{Map, Value as Json, json};
 
 use crate::db::{self, Row};
-use crate::util::{LOCAL_TZ, atom, countdown_text, local_date, number0, parse_ts, php_date};
+use crate::util::{LOCAL_TZ, atom, countdown_text, local_date, parse_ts, points, php_date};
 
 pub const TEMPLATES: &[(&str, &str)] = &[
     ("base.html", include_str!("../templates/base.html")),
@@ -102,7 +102,8 @@ impl Renderer {
             }
         });
         env.set_formatter(formatter);
-        env.add_filter("num0", |v: Value| number0(as_f64(&v)));
+        // Points in Slovak notation: 12,5.
+        env.add_filter("pts", |v: Value| points(as_f64(&v), ','));
         env.add_filter("nn", |v: Value, fallback: Value| {
             if v.is_none() || v.is_undefined() {
                 fallback

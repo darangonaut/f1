@@ -37,7 +37,7 @@
 	<h1 class="page-title"><a href="/driver/{{ champion.driver_id }}/{{ year }}" class="hover:text-muted">{{ champion.full_name|nn(champion.driver_id) }}</a></h1>
 	<p class="mt-4 text-[17px]">
 		Majster sveta {{ year }}
-		<span class="text-muted"> · {{ champion.team_name }} · {{ champion.total_points|num0 }} bodov · {{ champion.wins }} {% if w == 1 %}výhra{% elif w >= 2 and w <= 4 %}výhry{% else %}výhier{% endif %}</span>
+		<span class="text-muted"> · {{ champion.team_name }} · {{ champion.total_points|pts }} bodov · {{ champion.wins }} {% if w == 1 %}výhra{% elif w >= 2 and w <= 4 %}výhry{% else %}výhier{% endif %}</span>
 	</p>
 	{% if constructor_champion %}
 		<p class="mt-1 text-[15px] text-muted">Pohár konštruktérov: <a href="/constructor/{{ constructor_champion.constructor_id }}/{{ year }}" class="text-ink hover:underline">{{ constructor_champion.team_name }}</a></p>

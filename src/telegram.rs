@@ -7,6 +7,7 @@ use anyhow::Result;
 use rusqlite::Connection;
 
 use crate::sync::NewRaceResult;
+use crate::util::points;
 
 pub trait Notifier {
     fn send(&mut self, text: &str) -> bool;
@@ -102,7 +103,7 @@ pub fn race_message(event: &NewRaceResult, drivers: &DriverNames) -> String {
             let team = team.unwrap_or_default();
             let pts = r
                 .points
-                .map(|p| format!(" \\({} pts\\)", p as i64))
+                .map(|p| format!(" \\({} pts\\)", escape(&points(p, '.'))))
                 .unwrap_or_default();
             let team_part = if team.is_empty() {
                 String::new()
