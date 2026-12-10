@@ -1,0 +1,6 @@
+# The toolchain f1gen is built and deployed with (bin/deploy.sh cross-compiles with
+# cargo zigbuild for x86_64-unknown-linux-gnu.2.39). Bump deliberately.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy"]
+targets = ["x86_64-unknown-linux-gnu"]

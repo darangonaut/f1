@@ -75,6 +75,9 @@ and `releases/`), `F1_DB`, `F1_PUBLIC` (static assets to copy), `TELEGRAM_BOT_TO
 
 ## Local dev
 
+The toolchain is pinned in `rust-toolchain.toml` (rustup installs it on first use); CI
+(`.github/workflows/ci.yml`) runs clippy (`-D warnings`) and the tests on every push to master.
+
 ```bash
 npm ci && npm run build                     # www/assets + manifest
 cargo test && cargo clippy --all-targets
